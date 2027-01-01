@@ -1,10 +1,12 @@
 import { ArrowRight, Award, Shield, Trophy } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { maskPhoneNumber } from '../engine/phoneAuth';
 import { calculateLevel } from '../engine/quizEngine';
 
 export function DashboardPage() {
   const {
-    firebaseUser,
+    isSignedIn,
+    privateUser,
     profile,
     isAdmin,
     levels,
@@ -14,7 +16,7 @@ export function DashboardPage() {
     navigate,
   } = useApp();
 
-  if (!firebaseUser || !profile) {
+  if (!isSignedIn || !profile) {
     return (
       <div className="max-w-2xl mx-auto px-4 sm:px-6 py-16">
         <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] p-8 sm:p-10 text-center">
@@ -68,6 +70,7 @@ export function DashboardPage() {
           </h1>
           <p className="text-sm text-[#9BA8A0] mt-1">
             @{profile.username}
+            {privateUser?.phoneNumber ? ` · ${maskPhoneNumber(privateUser.phoneNumber)}` : ''}
             {profile.favoriteClub ? ` · ${profile.favoriteClub}` : ''}
             {` · Level ${lvlInfo.level} ${lvlInfo.title}`}
           </p>

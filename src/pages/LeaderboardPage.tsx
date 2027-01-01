@@ -12,7 +12,7 @@ const SCOPES: { id: LeaderboardScope; label: string }[] = [
 ];
 
 export function LeaderboardPage() {
-  const { leaderboardProfiles, categories, firebaseUser, refreshLeaderboard, navigate } = useApp();
+  const { leaderboardProfiles, categories, privateUser, refreshLeaderboard, navigate } = useApp();
   const [scope, setScope] = useState<LeaderboardScope>('global');
   const [selectedCat, setSelectedCat] = useState<string>(categories[0]?.id ?? 'ugandan-football');
   const [refreshing, setRefreshing] = useState(false);
@@ -137,7 +137,7 @@ export function LeaderboardPage() {
               </thead>
               <tbody className="divide-y divide-white/[0.06]">
                 {rows.map((row) => {
-                  const isMe = firebaseUser?.uid === row.uid;
+                  const isMe = privateUser?.uid === row.uid;
                   return (
                     <tr
                       key={row.uid}

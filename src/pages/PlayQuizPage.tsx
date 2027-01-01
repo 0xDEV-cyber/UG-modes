@@ -23,7 +23,8 @@ export function PlayQuizPage() {
     levels,
     badges,
     quizPreset,
-    firebaseUser,
+    isSignedIn,
+    privateUser,
     profile,
     navigate,
     recordQuizCompletion,
@@ -132,11 +133,11 @@ export function PlayQuizPage() {
     }
     submittedSessionIds.current.add(advanced.sessionId);
 
-    const uid = firebaseUser?.uid ?? 'guest';
+    const uid = privateUser?.uid ?? 'guest';
     const attempt = finalizeSession(advanced, uid);
     setSummaryXp(attempt.xpEarned);
 
-    if (firebaseUser && profile) {
+    if (isSignedIn && profile) {
       setSaving(true);
       try {
         const catBreakdown = computeCategoryPointsFromSession(advanced, questionsById);
@@ -149,15 +150,15 @@ export function PlayQuizPage() {
             : 'This quiz attempt was already recorded.'
         );
       } catch {
-        setSaveNote('Could not save your score to the cloud right now. Please try again later.');
+        setSaveNote('Could not save your score right now. Please try again later.');
       } finally {
         setSaving(false);
       }
     } else {
       setSummaryLevelXp(attempt.xpEarned);
-      setSaveNote('Playing as guest — sign in to persist your score and appear on leaderboards.');
+      setSaveNote('Playing as guest — sign in with your verified phone number to persist your score and appear on leaderboards.');
     }
-  }, [firebaseUser, lastRecord, profile, questionsById, recordQuizCompletion, session]);
+  }, [isSignedIn, lastRecord, privateUser, profile, questionsById, recordQuizCompletion, session]);
 
   // Keyboard shortcuts during active gameplay
   useEffect(() => {
@@ -526,7 +527,7 @@ export function PlayQuizPage() {
               <Trophy className="w-4 h-4 text-[#EAB308]" aria-hidden="true" />
               Leaderboard
             </button>
-            {!firebaseUser && (
+            {!isSignedIn && (
               <button
                 type="button"
                 onClick={() => navigate('login')}

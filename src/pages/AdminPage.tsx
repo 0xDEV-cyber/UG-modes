@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Database, Lock, Pencil, Plus, Power, Trash2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { maskPhoneNumber } from '../engine/phoneAuth';
 import {
   sanitizeSlug,
   validateCategoryInput,
@@ -12,8 +13,11 @@ type AdminTab = 'overview' | 'questions' | 'categories' | 'players';
 
 export function AdminPage() {
   const {
-    firebaseUser,
+    isSignedIn,
     isAdmin,
+    firebaseUser,
+    privateUser,
+    navigate,
     categories,
     questions,
     leaderboardProfiles,
@@ -25,7 +29,6 @@ export function AdminPage() {
     deleteCategory,
     syncSeedCatalog,
     loadAdminData,
-    navigate,
   } = useApp();
 
   const [tab, setTab] = useState<AdminTab>('overview');
@@ -66,37 +69,54 @@ export function AdminPage() {
     return questions.filter((q) => q.categoryId === filterCat);
   }, [filterCat, questions]);
 
-  if (!firebaseUser || !isAdmin) {
+  if (!isAdmin) {
     return (
-      <div className="max-w-lg mx-auto px-4 sm:px-6 py-16 text-center">
-        <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] p-10">
-          <Lock className="w-10 h-10 text-[#22C55E] mx-auto mb-4" aria-hidden="true" />
-          <h1 className="font-display text-3xl sm:text-4xl font-bold text-[#F1F5F2] mb-2">
-            Administrator Access Required
+      <div className="max-w-lg mx-auto px-4 sm:px-6 py-14">
+        <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] p-8">
+          <Lock className="w-9 h-9 text-[#22C55E] mb-4" aria-hidden="true" />
+          <h1 className="font-display text-3xl font-bold text-[#F1F5F2] mb-2">
+            {isSignedIn ? 'Administrator Access Required' : 'Admin Sign-In Required'}
           </h1>
-          <p className="text-sm text-[#9BA8A0] leading-relaxed mb-6">
-            {firebaseUser
-              ? 'This account does not have administrator permissions for managing questions, categories, or player records.'
-              : 'Sign in with an authorized administrator account to manage questions, categories, and platform statistics.'}
-          </p>
-          <div className="flex flex-wrap justify-center gap-3">
-            {!firebaseUser && (
+          {!isSignedIn ? (
+            <>
+              <p className="text-sm text-[#9BA8A0] leading-relaxed mb-6">
+                Sign in with an authorized administrator phone number using 6-digit SMS verification to manage questions, categories, players, and game statistics.
+              </p>
               <button
                 type="button"
                 onClick={() => navigate('login')}
-                className="px-6 py-2.5 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#051109] font-semibold text-sm"
+                className="w-full py-3 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#051109] font-semibold text-sm transition-colors"
               >
-                Admin Sign In
+                Sign In with Phone
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => navigate('home')}
-              className="px-5 py-2.5 rounded-lg bg-[#141C18] hover:bg-[#1B2520] border border-white/[0.12] text-[#F1F5F2] font-semibold text-sm"
-            >
-              Back to Home
-            </button>
-          </div>
+            </>
+          ) : (
+            <>
+              <p className="text-sm text-[#9BA8A0] leading-relaxed mb-4">
+                Your signed-in account (
+                <span className="font-mono text-[#F1F5F2]">
+                  {privateUser?.phoneNumber ? maskPhoneNumber(privateUser.phoneNumber) : 'verified player'}
+                </span>
+                ) does not currently have administrator permissions.
+              </p>
+              <div className="rounded-lg bg-[#141C18] border border-white/[0.08] p-4 mb-6 text-xs text-[#9BA8A0] space-y-2">
+                <p className="text-[#F1F5F2] font-medium">To authorize this account as an admin:</p>
+                <p>
+                  In Firebase Console &rarr; Firestore Database, add a document at{' '}
+                  <code className="font-mono text-[#22C55E]">admins/{firebaseUser?.uid}</code> with fields{' '}
+                  <code className="font-mono text-[#C4CFC8]">uid</code> (same string) and{' '}
+                  <code className="font-mono text-[#C4CFC8]">createdAt</code> (timestamp), then reload.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('dashboard')}
+                className="w-full py-3 rounded-lg bg-[#141C18] hover:bg-[#1B2520] border border-white/[0.12] text-[#F1F5F2] font-semibold text-sm transition-colors"
+              >
+                Back to Player Dashboard
+              </button>
+            </>
+          )}
         </div>
       </div>
     );
@@ -168,10 +188,10 @@ export function AdminPage() {
 
     try {
       await saveQuestion(payload, isNew);
-      setBusyMsg(isNew ? 'Question added to database.' : 'Question updated.');
+      setBusyMsg(isNew ? 'Question added.' : 'Question updated.');
       setQFormOpen(false);
-    } catch {
-      setErrorMsg('Failed to save question. Verify you are signed in as an admin.');
+    } catch (saveErr) {
+      setErrorMsg(saveErr instanceof Error ? saveErr.message : 'Failed to save question.');
     }
   };
 
@@ -244,17 +264,17 @@ export function AdminPage() {
       await saveCategory(payload, isNew);
       setBusyMsg(isNew ? 'Category created.' : 'Category updated.');
       setCatFormOpen(false);
-    } catch {
-      setErrorMsg('Failed to save category.');
+    } catch (saveErr) {
+      setErrorMsg(saveErr instanceof Error ? saveErr.message : 'Failed to save category.');
     }
   };
 
   const handleSyncCatalog = async () => {
     setErrorMsg(null);
-    setBusyMsg('Syncing verified starter catalog to database...');
+    setBusyMsg('Resetting starter catalog...');
     try {
       await syncSeedCatalog();
-      setBusyMsg('Starter catalog (8 categories, 48 questions, levels & badges) synced to Firestore.');
+      setBusyMsg('Starter catalog (8 categories, 48 questions, levels & badges) synced.');
     } catch {
       setBusyMsg(null);
       setErrorMsg('Failed to sync starter catalog.');
@@ -269,14 +289,12 @@ export function AdminPage() {
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
         <div>
-          <p className="text-xs font-semibold text-[#22C55E] tracking-wider uppercase mb-2">
-            Administration
-          </p>
+          <p className="text-xs font-semibold text-[#22C55E] mb-2">Administration</p>
           <h1 className="font-display text-4xl sm:text-5xl font-bold text-[#F1F5F2] tracking-tight">
             Admin Dashboard
           </h1>
           <p className="text-sm text-[#9BA8A0] mt-1">
-            Manage trivia questions, categories, player standings, and database content.
+            Manage trivia questions, categories, player standings, and game statistics.
           </p>
         </div>
 
@@ -286,7 +304,7 @@ export function AdminPage() {
           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#141C18] hover:bg-[#1B2520] border border-white/[0.12] text-sm font-medium text-[#F1F5F2] whitespace-nowrap shrink-0 self-start md:self-auto"
         >
           <Database className="w-4 h-4 text-[#22C55E]" aria-hidden="true" />
-          Sync Starter Catalog
+          Reset Starter Catalog
         </button>
       </div>
 
@@ -324,48 +342,35 @@ export function AdminPage() {
         </p>
       )}
 
-      {/* Overview */}
       {tab === 'overview' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] p-5">
-              <p className="text-xs text-[#9BA8A0] mb-1">Active Questions</p>
-              <p className="font-mono tabular-nums text-3xl font-semibold text-[#F1F5F2]">
-                {activeQCount} <span className="text-sm text-[#6E7B73] font-normal">/ {questions.length}</span>
-              </p>
-            </div>
-            <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] p-5">
-              <p className="text-xs text-[#9BA8A0] mb-1">Active Categories</p>
-              <p className="font-mono tabular-nums text-3xl font-semibold text-[#F1F5F2]">
-                {activeCatCount}
-              </p>
-            </div>
-            <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] p-5">
-              <p className="text-xs text-[#9BA8A0] mb-1">Players Listed</p>
-              <p className="font-mono tabular-nums text-3xl font-semibold text-[#22C55E]">
-                {leaderboardProfiles.length}
-              </p>
-            </div>
-            <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] p-5">
-              <p className="text-xs text-[#9BA8A0] mb-1">Recorded Attempts</p>
-              <p className="font-mono tabular-nums text-3xl font-semibold text-[#F1F5F2]">
-                {allAttempts.length}
-              </p>
-            </div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] p-5">
+            <p className="text-xs text-[#9BA8A0] mb-1">Active Questions</p>
+            <p className="font-mono tabular-nums text-3xl font-semibold text-[#F1F5F2]">
+              {activeQCount} <span className="text-sm text-[#6E7B73] font-normal">/ {questions.length}</span>
+            </p>
           </div>
-
-          <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] p-6">
-            <h2 className="font-display text-2xl font-bold text-[#F1F5F2] mb-2">
-              Database Initialization
-            </h2>
-            <p className="text-sm text-[#9BA8A0] leading-relaxed max-w-2xl">
-              Use &ldquo;Sync Starter Catalog&rdquo; above once to write the 8 football categories, 48 verified trivia questions, 10 level definitions, and 8 achievement badges into your Firestore database. After syncing, any edits, additions, or deactivations update live for every player.
+          <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] p-5">
+            <p className="text-xs text-[#9BA8A0] mb-1">Active Categories</p>
+            <p className="font-mono tabular-nums text-3xl font-semibold text-[#F1F5F2]">
+              {activeCatCount}
+            </p>
+          </div>
+          <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] p-5">
+            <p className="text-xs text-[#9BA8A0] mb-1">Players Listed</p>
+            <p className="font-mono tabular-nums text-3xl font-semibold text-[#22C55E]">
+              {leaderboardProfiles.length}
+            </p>
+          </div>
+          <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] p-5">
+            <p className="text-xs text-[#9BA8A0] mb-1">Recorded Attempts</p>
+            <p className="font-mono tabular-nums text-3xl font-semibold text-[#F1F5F2]">
+              {allAttempts.length}
             </p>
           </div>
         </div>
       )}
 
-      {/* Questions CRUD */}
       {tab === 'questions' && (
         <div className="space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -578,7 +583,6 @@ export function AdminPage() {
         </div>
       )}
 
-      {/* Categories CRUD */}
       {tab === 'categories' && (
         <div className="space-y-6">
           <div className="flex justify-end">
@@ -715,7 +719,6 @@ export function AdminPage() {
         </div>
       )}
 
-      {/* Players & Scores */}
       {tab === 'players' && (
         <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] overflow-hidden">
           <div className="overflow-x-auto">

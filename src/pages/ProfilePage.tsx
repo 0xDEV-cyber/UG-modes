@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Award, LogOut, Save } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { maskPhoneNumber } from '../engine/phoneAuth';
 import { calculateLevel, validateUsername } from '../engine/quizEngine';
 
 export function ProfilePage() {
   const {
-    firebaseUser,
+    isSignedIn,
     privateUser,
     profile,
     levels,
@@ -33,7 +34,7 @@ export function ProfilePage() {
     }
   }, [profile]);
 
-  if (!firebaseUser || !profile) {
+  if (!isSignedIn || !profile) {
     return (
       <div className="max-w-xl mx-auto px-4 sm:px-6 py-16 text-center">
         <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] p-10">
@@ -179,8 +180,10 @@ export function ProfilePage() {
 
           <div className="pt-2 border-t border-white/[0.06]">
             <p className="text-xs text-[#6E7B73]">
-              Private account email (never shared publicly):{' '}
-              <span className="text-[#9BA8A0]">{privateUser?.email ?? firebaseUser.email}</span>
+              Verified phone number (strictly private, never shown on leaderboards):{' '}
+              <span className="text-[#9BA8A0] font-mono">
+                {privateUser?.phoneNumber ? maskPhoneNumber(privateUser.phoneNumber) : 'Not set'}
+              </span>
             </p>
           </div>
 

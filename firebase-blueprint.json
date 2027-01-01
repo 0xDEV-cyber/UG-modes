@@ -12,10 +12,16 @@
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "description": "Firebase Auth UID of the administrator."
         },
+        "phoneNumber": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^\\+[1-9]\\d{7,14}$",
+          "description": "Optional verified administrator phone number (E.164)."
+        },
         "email": {
           "type": "string",
           "maxLength": 200,
-          "description": "Verified administrator email address."
+          "description": "Optional legacy administrator email address."
         },
         "createdAt": {
           "type": "string",
@@ -23,11 +29,11 @@
           "description": "Server creation timestamp."
         }
       },
-      "required": ["uid", "email", "createdAt"]
+      "required": ["uid", "createdAt"]
     },
     "User": {
       "title": "User",
-      "description": "Private player account record isolating PII such as email.",
+      "description": "Private player account record isolating PII such as verified phone number.",
       "type": "object",
       "properties": {
         "uid": {
@@ -37,11 +43,18 @@
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "description": "Firebase Auth UID matching the document ID."
         },
+        "phoneNumber": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20,
+          "pattern": "^\\+[1-9]\\d{7,14}$",
+          "description": "Private verified E.164 phone number; never exposed on public profiles or leaderboards."
+        },
         "email": {
           "type": "string",
           "minLength": 3,
           "maxLength": 200,
-          "description": "Private user email address."
+          "description": "Optional legacy email address preserved from pre-migration accounts."
         },
         "displayName": {
           "type": "string",
@@ -72,7 +85,31 @@
           "description": "Server timestamp when account was updated."
         }
       },
-      "required": ["uid", "email", "displayName", "username", "role", "createdAt", "updatedAt"]
+      "required": ["uid", "displayName", "username", "role", "createdAt", "updatedAt"]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Lowercased username reservation document preventing duplicate player usernames.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "username", "createdAt"]
     },
     "PublicProfile": {
       "title": "PublicProfile",
@@ -447,7 +484,11 @@
     },
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/User" },
-      "description": "Private player accounts isolating email and role."
+      "description": "Private player accounts isolating verified phoneNumber and role."
+    },
+    "/usernames/{usernameLower}": {
+      "schema": { "$ref": "#/entities/UsernameClaim" },
+      "description": "Unique username reservation registry (non-PII, get-only)."
     },
     "/publicProfiles/{uid}": {
       "schema": { "$ref": "#/entities/PublicProfile" },

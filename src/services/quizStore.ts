@@ -13,6 +13,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type DocumentData,
 } from 'firebase/firestore';
 import {
   DEMO_LEADERBOARD_PROFILES,
@@ -21,6 +22,10 @@ import {
   SEED_LEVELS,
   SEED_QUESTIONS,
 } from '../engine/seedData';
+import {
+  applyAttemptToProfile,
+  sanitizeSlug,
+} from '../engine/quizEngine';
 import type {
   BadgeDefinition,
   Category,
@@ -30,154 +35,55 @@ import type {
   Question,
   QuizAttempt,
 } from '../engine/types';
-import { sanitizeSlug } from '../engine/quizEngine';
-import { auth, BOOTSTRAP_ADMIN_EMAIL, db, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreError, OperationType } from './firebase';
 
 function tsToIso(val: unknown): string {
-  if (val instanceof Timestamp) return val.toDate().toISOString();
-  if (typeof val === 'string') return val;
+  if (val instanceof Timestamp) {
+    return val.toDate().toISOString();
+  }
+  if (typeof val === 'string') {
+    return val;
+  }
   return new Date().toISOString();
 }
 
-export async function checkIsAdmin(uid: string, email: string | null, emailVerified: boolean): Promise<boolean> {
-  if (emailVerified && email === BOOTSTRAP_ADMIN_EMAIL) return true;
-  try {
-    const snap = await getDoc(doc(db, 'admins', uid));
-    return snap.exists();
-  } catch {
-    return false;
-  }
-}
-
-export async function fetchCategories(includeInactive: boolean): Promise<Category[]> {
-  try {
-    const q = includeInactive
-      ? query(collection(db, 'categories'), limit(50))
-      : query(collection(db, 'categories'), where('isActive', '==', true), limit(50));
-    const snap = await getDocs(q);
-    if (snap.empty) return [...SEED_CATEGORIES];
-    const items = snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: String(data.id ?? d.id),
-        name: String(data.name ?? ''),
-        shortName: String(data.shortName ?? ''),
-        description: String(data.description ?? ''),
-        isActive: Boolean(data.isActive),
-        sortOrder: Number(data.sortOrder ?? 0),
-      };
-    });
-    return items.sort((a, b) => a.sortOrder - b.sortOrder);
-  } catch (error) {
-    console.warn('Using bundled categories catalog:', error);
-    return [...SEED_CATEGORIES];
-  }
-}
-
-export async function fetchQuestions(includeInactive: boolean): Promise<Question[]> {
-  try {
-    const q = includeInactive
-      ? query(collection(db, 'questions'), limit(300))
-      : query(collection(db, 'questions'), where('isActive', '==', true), limit(300));
-    const snap = await getDocs(q);
-    if (snap.empty) return [...SEED_QUESTIONS];
-    return snap.docs.map((d) => {
-      const data = d.data();
-      const opts = Array.isArray(data.options) ? data.options.map(String) : ['', '', '', ''];
-      return {
-        id: String(data.id ?? d.id),
-        categoryId: String(data.categoryId ?? 'fifa-world-cup'),
-        text: String(data.text ?? ''),
-        options: [opts[0] ?? '', opts[1] ?? '', opts[2] ?? '', opts[3] ?? ''] as [string, string, string, string],
-        correctIndex: (Number(data.correctIndex ?? 0) as 0 | 1 | 2 | 3),
-        difficulty: (data.difficulty === 'easy' || data.difficulty === 'medium' || data.difficulty === 'hard'
-          ? data.difficulty
-          : 'medium'),
-        explanation: String(data.explanation ?? ''),
-        isActive: Boolean(data.isActive),
-      };
-    });
-  } catch (error) {
-    console.warn('Using bundled verified questions catalog:', error);
-    return [...SEED_QUESTIONS];
-  }
-}
-
-export async function fetchLevels(): Promise<LevelDefinition[]> {
-  try {
-    const snap = await getDocs(
-      query(collection(db, 'levels'), where('level', '>=', 1), orderBy('level', 'asc'), limit(30))
-    );
-    if (snap.empty) return [...SEED_LEVELS];
-    return snap.docs
-      .map((d) => {
-        const data = d.data();
-        return {
-          id: String(data.id ?? d.id),
-          level: Number(data.level ?? 1),
-          title: String(data.title ?? 'Player'),
-          minXp: Number(data.minXp ?? 0),
-        };
-      })
-      .sort((a, b) => a.level - b.level);
-  } catch {
-    return [...SEED_LEVELS];
-  }
-}
-
-export async function fetchBadges(): Promise<BadgeDefinition[]> {
-  try {
-    const snap = await getDocs(
-      query(collection(db, 'badges'), where('name', '!=', ''), limit(30))
-    );
-    if (snap.empty) return [...SEED_BADGES];
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: String(data.id ?? d.id),
-        name: String(data.name ?? ''),
-        description: String(data.description ?? ''),
-        criteria: String(data.criteria ?? ''),
-      };
-    });
-  } catch {
-    return [...SEED_BADGES];
-  }
-}
-
-export async function fetchPublicProfiles(): Promise<PublicProfile[]> {
-  try {
-    const q = query(
-      collection(db, 'publicProfiles'),
-      where('totalPoints', '>=', 0),
-      orderBy('totalPoints', 'desc'),
-      limit(100)
-    );
-    const snap = await getDocs(q);
-    const liveProfiles = snap.docs.map((d) => mapPublicProfile(d.id, d.data()));
-    if (liveProfiles.length === 0) {
-      return DEMO_LEADERBOARD_PROFILES.map((p) => ({
-        ...p,
-        createdAtIso: '2027-01-01T00:00:00.000Z',
-        updatedAtIso: '2027-01-01T00:00:00.000Z',
-      }));
-    }
-    return liveProfiles;
-  } catch (error) {
-    console.warn('Could not fetch live leaderboard profiles:', error);
-    return DEMO_LEADERBOARD_PROFILES.map((p) => ({
-      ...p,
-      createdAtIso: '2027-01-01T00:00:00.000Z',
-      updatedAtIso: '2027-01-01T00:00:00.000Z',
-    }));
-  }
-}
-
-function mapPublicProfile(docId: string, data: Record<string, unknown>): PublicProfile {
+function mapCategory(data: DocumentData): Category {
   return {
-    uid: String(data.uid ?? docId),
-    username: String(data.username ?? 'player'),
-    displayName: String(data.displayName ?? 'Player'),
+    id: String(data.id),
+    name: String(data.name),
+    shortName: String(data.shortName),
+    description: String(data.description),
+    isActive: Boolean(data.isActive),
+    sortOrder: Number(data.sortOrder ?? 0),
+  };
+}
+
+function mapQuestion(data: DocumentData): Question {
+  const opts = Array.isArray(data.options) ? data.options : ['', '', '', ''];
+  return {
+    id: String(data.id),
+    categoryId: String(data.categoryId),
+    text: String(data.text),
+    options: [
+      String(opts[0] ?? ''),
+      String(opts[1] ?? ''),
+      String(opts[2] ?? ''),
+      String(opts[3] ?? ''),
+    ],
+    correctIndex: Number(data.correctIndex ?? 0) as 0 | 1 | 2 | 3,
+    difficulty: (data.difficulty === 'easy' || data.difficulty === 'hard'
+      ? data.difficulty
+      : 'medium'),
+    explanation: String(data.explanation),
+    isActive: Boolean(data.isActive),
+  };
+}
+
+function mapPublicProfile(data: DocumentData): PublicProfile {
+  return {
+    uid: String(data.uid),
+    username: String(data.username),
+    displayName: String(data.displayName),
     favoriteClub: typeof data.favoriteClub === 'string' ? data.favoriteClub : '',
     bio: typeof data.bio === 'string' ? data.bio : '',
     totalPoints: Number(data.totalPoints ?? 0),
@@ -201,78 +107,276 @@ function mapPublicProfile(docId: string, data: Record<string, unknown>): PublicP
   };
 }
 
-export async function loadPlayerAccount(uid: string): Promise<{
-  privateUser: PrivateUser | null;
-  profile: PublicProfile | null;
-}> {
+function mapAttempt(data: DocumentData): QuizAttempt {
+  return {
+    id: String(data.id),
+    uid: String(data.uid),
+    categoryId: String(data.categoryId),
+    difficulty: data.difficulty ?? 'all',
+    questionIds: Array.isArray(data.questionIds) ? data.questionIds.map(String) : [],
+    correctCount: Number(data.correctCount ?? 0),
+    totalQuestions: Number(data.totalQuestions ?? 0),
+    score: Number(data.score ?? 0),
+    xpEarned: Number(data.xpEarned ?? 0),
+    bestStreak: Number(data.bestStreak ?? 0),
+    channel: data.channel === 'whatsapp' ? 'whatsapp' : 'web',
+    status: 'completed',
+    weekKey: String(data.weekKey ?? ''),
+    monthKey: String(data.monthKey ?? ''),
+    createdAtIso: tsToIso(data.createdAt),
+  };
+}
+
+function mapPrivateUser(data: DocumentData, fallbackPhone = ''): PrivateUser {
+  return {
+    uid: String(data.uid),
+    phoneNumber: typeof data.phoneNumber === 'string' ? data.phoneNumber : fallbackPhone,
+    email: typeof data.email === 'string' ? data.email : undefined,
+    displayName: String(data.displayName),
+    username: String(data.username),
+    role: data.role === 'admin' ? 'admin' : 'player',
+    createdAtIso: tsToIso(data.createdAt),
+  };
+}
+
+export async function checkIsAdmin(uid: string): Promise<boolean> {
+  const path = `admins/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'admins', uid));
+    return snap.exists();
+  } catch (error) {
+    // Non-admins querying their own non-existent /admins/{uid} doc succeed with exists() == false
+    if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
+      return false;
+    }
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function fetchCategories(includeInactive = false): Promise<Category[]> {
+  const path = 'categories';
+  try {
+    const q = includeInactive
+      ? query(collection(db, path), orderBy('sortOrder', 'asc'), limit(50))
+      : query(collection(db, path), where('isActive', '==', true), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapCategory(d.data()))
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchQuestions(includeInactive = false): Promise<Question[]> {
+  const path = 'questions';
+  try {
+    const q = includeInactive
+      ? query(collection(db, path), limit(250))
+      : query(collection(db, path), where('isActive', '==', true), limit(250));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => mapQuestion(d.data()));
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchLevels(): Promise<LevelDefinition[]> {
+  const path = 'levels';
+  try {
+    const q = query(collection(db, path), where('level', '>=', 1), limit(30));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          id: String(data.id),
+          level: Number(data.level),
+          title: String(data.title),
+          minXp: Number(data.minXp),
+        };
+      })
+      .sort((a, b) => a.level - b.level);
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchBadges(): Promise<BadgeDefinition[]> {
+  const path = 'badges';
+  try {
+    const q = query(collection(db, path), limit(40));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: String(data.id),
+        name: String(data.name),
+        description: String(data.description),
+        criteria: String(data.criteria),
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchPublicProfiles(): Promise<PublicProfile[]> {
+  const path = 'publicProfiles';
+  try {
+    // Explicit >= 0 predicate satisfies hardened list rule
+    const q = query(
+      collection(db, path),
+      where('totalPoints', '>=', 0),
+      orderBy('totalPoints', 'desc'),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => mapPublicProfile(d.data()));
+  } catch (error) {
+    console.warn('Could not fetch public leaderboard profiles:', error);
+    return [];
+  }
+}
+
+export async function isUsernameAvailable(username: string, currentUid?: string): Promise<boolean> {
+  const key = username.trim().toLowerCase();
+  if (!key) return false;
+  const path = `usernames/${key}`;
+  try {
+    const snap = await getDoc(doc(db, 'usernames', key));
+    if (!snap.exists()) return true;
+    const data = snap.data();
+    return Boolean(currentUid && data.uid === currentUid);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function loadPlayerAccount(
+  uid: string,
+  phoneFallback = ''
+): Promise<{ privateUser: PrivateUser | null; profile: PublicProfile | null }> {
   try {
     const [uSnap, pSnap] = await Promise.all([
       getDoc(doc(db, 'users', uid)),
       getDoc(doc(db, 'publicProfiles', uid)),
     ]);
-
-    const privateUser: PrivateUser | null = uSnap.exists()
-      ? {
-          uid: String(uSnap.data().uid ?? uid),
-          email: String(uSnap.data().email ?? ''),
-          displayName: String(uSnap.data().displayName ?? ''),
-          username: String(uSnap.data().username ?? ''),
-          role: uSnap.data().role === 'admin' ? 'admin' : 'player',
-          createdAtIso: tsToIso(uSnap.data().createdAt),
-        }
-      : null;
-
-    const profile: PublicProfile | null = pSnap.exists()
-      ? mapPublicProfile(pSnap.id, pSnap.data())
-      : null;
-
-    return { privateUser, profile };
+    return {
+      privateUser: uSnap.exists() ? mapPrivateUser(uSnap.data(), phoneFallback) : null,
+      profile: pSnap.exists() ? mapPublicProfile(pSnap.data()) : null,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, `users/${uid}`);
   }
 }
 
-export async function ensurePlayerAccount(params: {
+export async function ensurePhonePlayerAccount(params: {
   uid: string;
-  email: string;
-  displayName: string;
+  phoneNumber: string;
   username?: string;
-  isBootstrapAdmin: boolean;
-}): Promise<{ privateUser: PrivateUser; profile: PublicProfile }> {
-  const existing = await loadPlayerAccount(params.uid);
+  displayName?: string;
+  isAdmin: boolean;
+}): Promise<{
+  privateUser: PrivateUser;
+  profile: PublicProfile;
+  isNewAccount: boolean;
+}> {
+  const { uid, phoneNumber, isAdmin } = params;
+  const existing = await loadPlayerAccount(uid, phoneNumber);
+
+  // Returning verified player: preserve all existing scores, levels, badges, and progress!
   if (existing.privateUser && existing.profile) {
-    return { privateUser: existing.privateUser, profile: existing.profile };
+    return {
+      privateUser: {
+        ...existing.privateUser,
+        phoneNumber: existing.privateUser.phoneNumber || phoneNumber,
+        role: isAdmin ? 'admin' : existing.privateUser.role,
+      },
+      profile: existing.profile,
+      isNewAccount: false,
+    };
   }
 
-  const baseHandle = sanitizeSlug(
-    params.username ?? params.displayName.split(' ')[0] ?? params.email.split('@')[0],
-    `player_${params.uid.slice(0, 6)}`
-  ).slice(0, 26);
-  const safeUsername =
-    params.username && params.username.length >= 2
-      ? params.username
-      : `${baseHandle}_${params.uid.slice(0, 4)}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+  // If a profile already existed (e.g., partial legacy account), keep its progress and create missing user doc
+  if (!existing.privateUser && existing.profile) {
+    const safeUsername = existing.profile.username;
+    const safeDisplay = existing.profile.displayName;
+    try {
+      await setDoc(doc(db, 'users', uid), {
+        uid,
+        phoneNumber,
+        displayName: safeDisplay,
+        username: safeUsername,
+        role: 'player',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
+    }
+    return {
+      privateUser: {
+        uid,
+        phoneNumber,
+        displayName: safeDisplay,
+        username: safeUsername,
+        role: isAdmin ? 'admin' : 'player',
+        createdAtIso: new Date().toISOString(),
+      },
+      profile: existing.profile,
+      isNewAccount: false,
+    };
+  }
 
-  const safeDisplayName = params.displayName.trim().slice(0, 80) || 'Football Fan';
-  const role: 'player' | 'admin' = params.isBootstrapAdmin ? 'admin' : 'player';
+  // New player account: enforce unique username reservation before writing docs
+  const requestedUsername = (params.username ?? '').trim();
+  const baseSlug = sanitizeSlug(requestedUsername || `player_${uid.slice(0, 6)}`, 'player').slice(0, 24);
+  let chosenUsername = baseSlug.length >= 2 ? baseSlug : `player_${uid.slice(0, 4)}`;
 
-  const batch = writeBatch(db);
-  if (!existing.privateUser) {
-    batch.set(doc(db, 'users', params.uid), {
-      uid: params.uid,
-      email: params.email,
-      displayName: safeDisplayName,
-      username: safeUsername,
-      role,
+  if (requestedUsername) {
+    const available = await isUsernameAvailable(chosenUsername, uid);
+    if (!available) {
+      throw new Error('That username is already taken. Choose a different username.');
+    }
+  } else {
+    // Auto-generated fallback username for users who signed in directly via phone without registering first
+    let available = await isUsernameAvailable(chosenUsername, uid);
+    let suffix = 1;
+    while (!available && suffix <= 20) {
+      const candidate = `${baseSlug.slice(0, 18)}_${Math.floor(100 + Math.random() * 899)}`;
+      available = await isUsernameAvailable(candidate, uid);
+      if (available) chosenUsername = candidate;
+      suffix += 1;
+    }
+  }
+
+  const displayName = (params.displayName?.trim() || chosenUsername).slice(0, 80);
+  const usernameLower = chosenUsername.toLowerCase();
+
+  try {
+    const batch = writeBatch(db);
+    // 1. Atomic username claim (non-PII)
+    batch.set(doc(db, 'usernames', usernameLower), {
+      uid,
+      username: chosenUsername,
+      createdAt: serverTimestamp(),
+    });
+    // 2. Private user record (phoneNumber strictly isolated here)
+    batch.set(doc(db, 'users', uid), {
+      uid,
+      phoneNumber,
+      displayName,
+      username: chosenUsername,
+      role: 'player',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-  }
-  if (!existing.profile) {
-    batch.set(doc(db, 'publicProfiles', params.uid), {
-      uid: params.uid,
-      username: safeUsername,
-      displayName: safeDisplayName,
+    // 3. Public non-PII profile for leaderboards
+    batch.set(doc(db, 'publicProfiles', uid), {
+      uid,
+      username: chosenUsername,
+      displayName,
       favoriteClub: '',
       bio: '',
       totalPoints: 0,
@@ -289,142 +393,195 @@ export async function ensurePlayerAccount(params: {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-  }
-
-  try {
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${params.uid}`);
+    handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
   }
 
-  const refreshed = await loadPlayerAccount(params.uid);
+  const nowIso = new Date().toISOString();
   return {
-    privateUser: refreshed.privateUser!,
-    profile: refreshed.profile!,
+    privateUser: {
+      uid,
+      phoneNumber,
+      displayName,
+      username: chosenUsername,
+      role: isAdmin ? 'admin' : 'player',
+      createdAtIso: nowIso,
+    },
+    profile: {
+      uid,
+      username: chosenUsername,
+      displayName,
+      favoriteClub: '',
+      bio: '',
+      totalPoints: 0,
+      weeklyPoints: 0,
+      monthlyPoints: 0,
+      xp: 0,
+      level: 1,
+      quizzesCompleted: 0,
+      correctAnswers: 0,
+      totalAnswered: 0,
+      bestStreak: 0,
+      categoryPoints: {},
+      unlockedBadgeIds: [],
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+    },
+    isNewAccount: true,
   };
 }
 
 export async function updatePlayerProfileMeta(params: {
   uid: string;
+  currentUsername: string;
   username: string;
   displayName: string;
   favoriteClub: string;
   bio: string;
 }): Promise<void> {
-  const cleanName = params.displayName.trim().slice(0, 80);
-  const cleanUser = params.username.trim().slice(0, 32);
-  const cleanClub = params.favoriteClub.trim().slice(0, 60);
-  const cleanBio = params.bio.trim().slice(0, 240);
+  const { uid, currentUsername } = params;
+  const nextUsername = params.username.trim();
+  const nextDisplayName = params.displayName.trim().slice(0, 80);
+  const nextClub = params.favoriteClub.trim().slice(0, 60);
+  const nextBio = params.bio.trim().slice(0, 240);
+  const changingUsername = nextUsername.toLowerCase() !== currentUsername.toLowerCase();
 
+  if (changingUsername) {
+    const available = await isUsernameAvailable(nextUsername, uid);
+    if (!available) {
+      throw new Error('That username is already taken by another player.');
+    }
+  }
+
+  const path = `publicProfiles/${uid}`;
   try {
     const batch = writeBatch(db);
-    batch.update(doc(db, 'users', params.uid), {
-      displayName: cleanName,
-      username: cleanUser,
+    if (changingUsername) {
+      batch.set(doc(db, 'usernames', nextUsername.toLowerCase()), {
+        uid,
+        username: nextUsername,
+        createdAt: serverTimestamp(),
+      });
+      if (currentUsername) {
+        batch.delete(doc(db, 'usernames', currentUsername.toLowerCase()));
+      }
+    }
+    batch.update(doc(db, 'users', uid), {
+      username: nextUsername,
+      displayName: nextDisplayName,
       updatedAt: serverTimestamp(),
     });
-    batch.update(doc(db, 'publicProfiles', params.uid), {
-      displayName: cleanName,
-      username: cleanUser,
-      favoriteClub: cleanClub,
-      bio: cleanBio,
+    batch.update(doc(db, 'publicProfiles', uid), {
+      username: nextUsername,
+      displayName: nextDisplayName,
+      favoriteClub: nextClub,
+      bio: nextBio,
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${params.uid}`);
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
 export async function fetchUserAttempts(uid: string): Promise<QuizAttempt[]> {
+  const path = 'quizAttempts';
   try {
     const q = query(
-      collection(db, 'quizAttempts'),
+      collection(db, path),
       where('uid', '==', uid),
       orderBy('createdAt', 'desc'),
-      limit(30)
+      limit(50)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: String(data.id ?? d.id),
-        uid: String(data.uid ?? uid),
-        categoryId: String(data.categoryId ?? 'all'),
-        difficulty: (data.difficulty as QuizAttempt['difficulty']) ?? 'all',
-        questionIds: Array.isArray(data.questionIds) ? data.questionIds.map(String) : [],
-        correctCount: Number(data.correctCount ?? 0),
-        totalQuestions: Number(data.totalQuestions ?? 0),
-        score: Number(data.score ?? 0),
-        xpEarned: Number(data.xpEarned ?? 0),
-        bestStreak: Number(data.bestStreak ?? 0),
-        channel: data.channel === 'whatsapp' ? 'whatsapp' : 'web',
-        status: 'completed',
-        weekKey: String(data.weekKey ?? ''),
-        monthKey: String(data.monthKey ?? ''),
-        createdAtIso: tsToIso(data.createdAt),
-      };
-    });
+    return snap.docs.map((d) => mapAttempt(d.data()));
   } catch (error) {
-    console.warn('Could not load quiz history:', error);
-    return [];
+    if (error instanceof Error && error.message.toLowerCase().includes('index')) {
+      try {
+        const fallbackQ = query(collection(db, path), where('uid', '==', uid), limit(50));
+        const snap = await getDocs(fallbackQ);
+        return snap.docs
+          .map((d) => mapAttempt(d.data()))
+          .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
+      } catch (e2) {
+        handleFirestoreError(e2, OperationType.LIST, path);
+      }
+    }
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
 export async function persistCompletedAttempt(params: {
+  uid: string;
   attempt: QuizAttempt;
+  currentProfile: PublicProfile;
+  categoryScoreBreakdown: Record<string, number>;
+  levels: LevelDefinition[];
+  badges: BadgeDefinition[];
+}): Promise<{
+  alreadySubmitted: boolean;
   updatedProfile: PublicProfile;
   newlyUnlockedBadgeIds: string[];
-}): Promise<boolean> {
-  const uid = auth.currentUser?.uid;
-  if (!uid || uid !== params.attempt.uid) return false;
+}> {
+  const { uid, attempt, currentProfile, categoryScoreBreakdown, levels, badges } = params;
+  const attemptRef = doc(db, 'quizAttempts', attempt.id);
+  const existing = await getDoc(attemptRef);
 
-  const attemptRef = doc(db, 'quizAttempts', params.attempt.id);
+  if (existing.exists()) {
+    return {
+      alreadySubmitted: true,
+      updatedProfile: currentProfile,
+      newlyUnlockedBadgeIds: [],
+    };
+  }
+
+  const { updatedProfile, newlyUnlockedBadgeIds } = applyAttemptToProfile(
+    currentProfile,
+    attempt,
+    levels,
+    badges,
+    categoryScoreBreakdown
+  );
+
   try {
-    // Prevent duplicate scoring by checking attempt ID before committing
-    const existing = await getDoc(attemptRef);
-    if (existing.exists()) {
-      return false;
-    }
-
     const batch = writeBatch(db);
     batch.set(attemptRef, {
-      id: params.attempt.id,
-      uid: params.attempt.uid,
-      categoryId: params.attempt.categoryId,
-      difficulty: params.attempt.difficulty,
-      questionIds: params.attempt.questionIds,
-      correctCount: params.attempt.correctCount,
-      totalQuestions: params.attempt.totalQuestions,
-      score: params.attempt.score,
-      xpEarned: params.attempt.xpEarned,
-      bestStreak: params.attempt.bestStreak,
-      channel: params.attempt.channel,
+      id: attempt.id,
+      uid,
+      categoryId: attempt.categoryId,
+      difficulty: attempt.difficulty,
+      questionIds: attempt.questionIds,
+      correctCount: attempt.correctCount,
+      totalQuestions: attempt.totalQuestions,
+      score: attempt.score,
+      xpEarned: attempt.xpEarned,
+      bestStreak: attempt.bestStreak,
+      channel: attempt.channel,
       status: 'completed',
-      weekKey: params.attempt.weekKey,
-      monthKey: params.attempt.monthKey,
+      weekKey: attempt.weekKey,
+      monthKey: attempt.monthKey,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
 
     batch.update(doc(db, 'publicProfiles', uid), {
-      totalPoints: params.updatedProfile.totalPoints,
-      weeklyPoints: params.updatedProfile.weeklyPoints,
-      monthlyPoints: params.updatedProfile.monthlyPoints,
-      xp: params.updatedProfile.xp,
-      level: params.updatedProfile.level,
-      quizzesCompleted: params.updatedProfile.quizzesCompleted,
-      correctAnswers: params.updatedProfile.correctAnswers,
-      totalAnswered: params.updatedProfile.totalAnswered,
-      bestStreak: params.updatedProfile.bestStreak,
-      categoryPoints: params.updatedProfile.categoryPoints,
-      unlockedBadgeIds: params.updatedProfile.unlockedBadgeIds,
+      totalPoints: updatedProfile.totalPoints,
+      weeklyPoints: updatedProfile.weeklyPoints,
+      monthlyPoints: updatedProfile.monthlyPoints,
+      xp: updatedProfile.xp,
+      level: updatedProfile.level,
+      quizzesCompleted: updatedProfile.quizzesCompleted,
+      correctAnswers: updatedProfile.correctAnswers,
+      totalAnswered: updatedProfile.totalAnswered,
+      bestStreak: updatedProfile.bestStreak,
+      categoryPoints: updatedProfile.categoryPoints,
+      unlockedBadgeIds: updatedProfile.unlockedBadgeIds,
       updatedAt: serverTimestamp(),
     });
 
-    for (const badgeId of params.newlyUnlockedBadgeIds) {
-      const achId = `${uid}_${badgeId}`.slice(0, 128);
-      batch.set(doc(db, 'playerAchievements', achId), {
+    for (const badgeId of newlyUnlockedBadgeIds) {
+      batch.set(doc(db, 'playerAchievements', `${uid}_${badgeId}`), {
         uid,
         badgeId,
         unlockedAt: serverTimestamp(),
@@ -432,150 +589,169 @@ export async function persistCompletedAttempt(params: {
     }
 
     await batch.commit();
-    return true;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `quizAttempts/${params.attempt.id}`);
+    handleFirestoreError(error, OperationType.WRITE, `quizAttempts/${attempt.id}`);
   }
+
+  return {
+    alreadySubmitted: false,
+    updatedProfile,
+    newlyUnlockedBadgeIds,
+  };
 }
 
 // ---- Admin Operations ----
 
-export async function adminSaveQuestion(question: Question, isNew: boolean): Promise<void> {
-  const ref = doc(db, 'questions', question.id);
+export async function adminFetchAllAttempts(): Promise<QuizAttempt[]> {
+  const path = 'quizAttempts';
   try {
-    if (isNew) {
-      await setDoc(ref, {
-        ...question,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(ref, {
-        categoryId: question.categoryId,
-        text: question.text,
-        options: question.options,
-        correctIndex: question.correctIndex,
-        difficulty: question.difficulty,
-        explanation: question.explanation,
-        isActive: question.isActive,
-        updatedAt: serverTimestamp(),
-      });
-    }
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(150));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => mapAttempt(d.data()));
   } catch (error) {
-    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, `questions/${question.id}`);
-  }
-}
-
-export async function adminToggleQuestionActive(id: string, isActive: boolean): Promise<void> {
-  try {
-    await updateDoc(doc(db, 'questions', id), {
-      isActive,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `questions/${id}`);
-  }
-}
-
-export async function adminDeleteQuestion(id: string): Promise<void> {
-  try {
-    await deleteDoc(doc(db, 'questions', id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `questions/${id}`);
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
 export async function adminSaveCategory(category: Category, isNew: boolean): Promise<void> {
-  const ref = doc(db, 'categories', category.id);
+  const path = `categories/${category.id}`;
   try {
+    const ref = doc(db, 'categories', category.id);
     if (isNew) {
       await setDoc(ref, {
-        ...category,
+        id: category.id,
+        name: category.name.trim(),
+        shortName: category.shortName.trim(),
+        description: category.description.trim(),
+        isActive: category.isActive,
+        sortOrder: category.sortOrder,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } else {
       await updateDoc(ref, {
-        name: category.name,
-        shortName: category.shortName,
-        description: category.description,
+        name: category.name.trim(),
+        shortName: category.shortName.trim(),
+        description: category.description.trim(),
         isActive: category.isActive,
         sortOrder: category.sortOrder,
         updatedAt: serverTimestamp(),
       });
     }
   } catch (error) {
-    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, `categories/${category.id}`);
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
 }
 
-export async function adminDeleteCategory(id: string): Promise<void> {
+export async function adminDeleteCategory(categoryId: string): Promise<void> {
+  const path = `categories/${categoryId}`;
   try {
-    await deleteDoc(doc(db, 'categories', id));
+    await deleteDoc(doc(db, 'categories', categoryId));
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `categories/${id}`);
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function adminSaveQuestion(question: Question, isNew: boolean): Promise<void> {
+  const path = `questions/${question.id}`;
+  try {
+    const ref = doc(db, 'questions', question.id);
+    if (isNew) {
+      await setDoc(ref, {
+        id: question.id,
+        categoryId: question.categoryId,
+        text: question.text.trim(),
+        options: question.options.map((o) => o.trim()),
+        correctIndex: question.correctIndex,
+        difficulty: question.difficulty,
+        explanation: question.explanation.trim(),
+        isActive: question.isActive,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        categoryId: question.categoryId,
+        text: question.text.trim(),
+        options: question.options.map((o) => o.trim()),
+        correctIndex: question.correctIndex,
+        difficulty: question.difficulty,
+        explanation: question.explanation.trim(),
+        isActive: question.isActive,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function adminToggleQuestionActive(
+  questionId: string,
+  isActive: boolean
+): Promise<void> {
+  const path = `questions/${questionId}`;
+  try {
+    await updateDoc(doc(db, 'questions', questionId), {
+      isActive,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminDeleteQuestion(questionId: string): Promise<void> {
+  const path = `questions/${questionId}`;
+  try {
+    await deleteDoc(doc(db, 'questions', questionId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
 export async function adminSeedCatalogToFirestore(): Promise<void> {
   try {
-    const batch = writeBatch(db);
+    const batch1 = writeBatch(db);
     for (const cat of SEED_CATEGORIES) {
-      batch.set(doc(db, 'categories', cat.id), {
+      batch1.set(doc(db, 'categories', cat.id), {
         ...cat,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     }
     for (const lvl of SEED_LEVELS) {
-      batch.set(doc(db, 'levels', lvl.id), lvl);
+      batch1.set(doc(db, 'levels', lvl.id), lvl);
     }
-    for (const badge of SEED_BADGES) {
-      batch.set(doc(db, 'badges', badge.id), badge);
+    for (const bdg of SEED_BADGES) {
+      batch1.set(doc(db, 'badges', bdg.id), bdg);
     }
-    await batch.commit();
-
-    // Commit questions in one small batch (48 docs)
-    const qBatch = writeBatch(db);
-    for (const q of SEED_QUESTIONS) {
-      qBatch.set(doc(db, 'questions', q.id), {
-        ...q,
+    for (const demo of DEMO_LEADERBOARD_PROFILES) {
+      batch1.set(doc(db, 'publicProfiles', demo.uid), {
+        ...demo,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     }
-    await qBatch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'catalog/seed');
-  }
-}
+    await batch1.commit();
 
-export async function adminFetchAllAttempts(): Promise<QuizAttempt[]> {
-  try {
-    const q = query(collection(db, 'quizAttempts'), orderBy('createdAt', 'desc'), limit(100));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: String(data.id ?? d.id),
-        uid: String(data.uid ?? ''),
-        categoryId: String(data.categoryId ?? 'all'),
-        difficulty: (data.difficulty as QuizAttempt['difficulty']) ?? 'all',
-        questionIds: Array.isArray(data.questionIds) ? data.questionIds.map(String) : [],
-        correctCount: Number(data.correctCount ?? 0),
-        totalQuestions: Number(data.totalQuestions ?? 0),
-        score: Number(data.score ?? 0),
-        xpEarned: Number(data.xpEarned ?? 0),
-        bestStreak: Number(data.bestStreak ?? 0),
-        channel: data.channel === 'whatsapp' ? 'whatsapp' : 'web',
-        status: 'completed',
-        weekKey: String(data.weekKey ?? ''),
-        monthKey: String(data.monthKey ?? ''),
-        createdAtIso: tsToIso(data.createdAt),
-      };
-    });
+    const batch2 = writeBatch(db);
+    for (const q of SEED_QUESTIONS) {
+      batch2.set(doc(db, 'questions', q.id), {
+        id: q.id,
+        categoryId: q.categoryId,
+        text: q.text,
+        options: q.options,
+        correctIndex: q.correctIndex,
+        difficulty: q.difficulty,
+        explanation: q.explanation,
+        isActive: q.isActive,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch2.commit();
   } catch (error) {
-    console.warn('Could not load all attempts:', error);
-    return [];
+    handleFirestoreError(error, OperationType.WRITE, 'seedCatalog');
   }
 }

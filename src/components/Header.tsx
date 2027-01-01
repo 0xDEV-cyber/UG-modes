@@ -13,7 +13,7 @@ const NAV_ITEMS: { id: AppRoute; label: string }[] = [
 ];
 
 export function Header() {
-  const { route, navigate, firebaseUser, profile, isAdmin } = useApp();
+  const { route, navigate, isSignedIn, profile, isAdmin } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const handleNav = (target: AppRoute) => {
@@ -60,7 +60,7 @@ export function Header() {
 
         {/* Zone 3: Single primary action */}
         <div className="hidden md:flex items-center shrink-0">
-          {firebaseUser ? (
+          {isSignedIn ? (
             <button
               type="button"
               onClick={() => handleNav(isAdmin ? 'admin' : 'profile')}
@@ -135,7 +135,7 @@ export function Header() {
               Admin Dashboard
             </button>
             <div className="pt-3 mt-2 border-t border-white/[0.08]">
-              {firebaseUser ? (
+              {isSignedIn ? (
                 <button
                   type="button"
                   onClick={() => handleNav(isAdmin ? 'admin' : 'profile')}

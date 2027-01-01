@@ -11,7 +11,18 @@ service cloud.firestore {
     function incoming() { return request.resource.data; }
     function existing() { return resource.data; }
     function isSignedIn() { return request.auth != null; }
-    function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    function isPhoneNumber(p) {
+      return p is string && p.size() >= 8 && p.size() <= 20 && p.matches('^\\+[1-9]\\d{7,14}$');
+    }
+    function isPhoneVerified() {
+      return isSignedIn() && isPhoneNumber(request.auth.token.phone_number);
+    }
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isVerified() {
+      return isPhoneVerified() || isEmailVerified();
+    }
     function isOwner(uid) { return isSignedIn() && request.auth.uid == uid; }
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
@@ -20,7 +31,7 @@ service cloud.firestore {
       return u is string && u.size() >= 2 && u.size() <= 32 && u.matches('^[a-zA-Z0-9_\\-]+$');
     }
     function isBootstrapAdmin() {
-      return isVerified() && request.auth.token.email == 'arigyewisdom7@gmail.com';
+      return isEmailVerified() && request.auth.token.email == 'arigyewisdom7@gmail.com';
     }
     function isAdmin() {
       return isBootstrapAdmin() || (
@@ -30,23 +41,35 @@ service cloud.firestore {
 
     // ---- Validation Blueprints ----
     function isValidAdmin(data, docId) {
-      return data.keys().hasAll(['uid', 'email', 'createdAt'])
-        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+      return data.keys().hasAll(['uid', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'phoneNumber', 'email', 'createdAt'])
         && data.uid is string && data.uid == docId && isValidId(data.uid)
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && (!('phoneNumber' in data) || isPhoneNumber(data.phoneNumber))
+        && (!('email' in data) || (data.email is string && data.email.size() >= 3 && data.email.size() <= 200))
         && data.createdAt is timestamp;
     }
 
     function isValidUser(data, docId) {
-      return data.keys().hasAll(['uid', 'email', 'displayName', 'username', 'role', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'displayName', 'username', 'role', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['uid', 'displayName', 'username', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'phoneNumber', 'email', 'displayName', 'username', 'role', 'createdAt', 'updatedAt'])
         && data.uid is string && data.uid == docId && isValidId(data.uid)
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && ('phoneNumber' in data || 'email' in data)
+        && (!('phoneNumber' in data) || isPhoneNumber(data.phoneNumber))
+        && (!('email' in data) || (data.email is string && data.email.size() >= 3 && data.email.size() <= 200))
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && isValidUsername(data.username)
         && data.role in ['player', 'admin']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameClaim(data, docId) {
+      return data.keys().hasAll(['uid', 'username', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'username', 'createdAt'])
+        && data.uid is string && isValidId(data.uid)
+        && isValidUsername(data.username)
+        && docId == data.username.lower()
+        && data.createdAt is timestamp;
     }
 
     function isValidPublicProfile(data, docId) {
@@ -193,16 +216,16 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(uid);
     }
 
-    // ---- Private Users (PII Isolated) ----
+    // ---- Private Users (PII Isolated — Phone Number Never Exposed Publicly) ----
     match /users/{uid} {
       allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isVerified()
+      allow create: if isPhoneVerified()
         && isValidId(uid)
         && isOwner(uid)
         && isValidUser(incoming(), uid)
-        && incoming().email == request.auth.token.email
-        && (incoming().role == 'player' || isBootstrapAdmin())
+        && incoming().phoneNumber == request.auth.token.phone_number
+        && incoming().role == 'player'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerified()
@@ -216,11 +239,25 @@ service cloud.firestore {
           || (
             isOwner(uid)
             && incoming().role == existing().role
-            && incoming().email == existing().email
+            && (!('phoneNumber' in existing()) || incoming().phoneNumber == existing().phoneNumber)
+            && (!('email' in existing()) || incoming().email == existing().email)
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'updatedAt'])
           )
         );
       allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // ---- Unique Username Reservation Registry (Get-Only, Non-PII) ----
+    match /usernames/{usernameLower} {
+      allow get: if isValidId(usernameLower);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(usernameLower)
+        && isValidUsernameClaim(incoming(), usernameLower)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() || (isVerified() && isValidId(usernameLower) && existing().uid == request.auth.uid);
     }
 
     // ---- Public Non-PII Player Profiles (Leaderboards) ----
