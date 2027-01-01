@@ -2,37 +2,54 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "Barlow Condensed", system-ui, sans-serif;
-  --font-sans: "Manrope", system-ui, sans-serif;
+  --font-orbitron: "Orbitron", system-ui, sans-serif;
+  --font-display: "Viga", "Orbitron", system-ui, sans-serif;
+  --font-viga: "Viga", system-ui, sans-serif;
+  --font-sans: "Play", system-ui, sans-serif;
+  --font-play: "Play", system-ui, sans-serif;
+  --font-accent: "Chakra Petch", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
 
 :root {
   color-scheme: dark;
-  --bg-obsidian: #080C0A;
-  --bg-charcoal: #0E1411;
-  --bg-surface: #141C18;
-  --bg-elevated: #1B2520;
-  --border-hairline: rgba(241, 245, 242, 0.08);
-  --border-strong: rgba(241, 245, 242, 0.16);
-  --text-primary: #F1F5F2;
-  --text-secondary: #9BA8A0;
-  --text-muted: #6E7B73;
-  --accent-pitch: #22C55E;
-  --accent-pitch-hover: #16A34A;
-  --accent-gold: #EAB308;
+  --bg-obsidian: #060A0F;
+  --bg-charcoal: #0B111A;
+  --bg-surface: #111A26;
+  --bg-elevated: #172333;
+  --border-hairline: rgba(226, 240, 255, 0.09);
+  --border-strong: rgba(226, 240, 255, 0.18);
+  --text-primary: #F1F5F9;
+  --text-secondary: #9FB0C4;
+  --text-muted: #6C7F95;
+  --accent-pitch: #10B981;
+  --accent-emerald: #22C55E;
+  --accent-pitch-hover: #059669;
+  --accent-cyan: #06B6D4;
+  --accent-sky: #38BDF8;
+  --accent-gold: #F59E0B;
+  --accent-amber: #FACC15;
+  --accent-coral: #F43F5E;
+  --accent-violet: #8B5CF6;
+  --arena-accent: #22C55E;
+  --arena-secondary: #22D3EE;
 }
 
 @layer base {
   html {
     background-color: var(--bg-obsidian);
     color: var(--text-primary);
-    font-family: var(--font-sans);
+    font-family: var(--font-play);
     scroll-behavior: smooth;
   }
 
   body {
     background-color: var(--bg-obsidian);
+    background-image:
+      radial-gradient(ellipse 80% 50% at 15% -5%, rgba(16, 185, 129, 0.08), transparent 60%),
+      radial-gradient(ellipse 70% 45% at 88% 8%, rgba(6, 182, 212, 0.07), transparent 55%),
+      radial-gradient(ellipse 60% 40% at 50% 100%, rgba(245, 158, 11, 0.04), transparent 55%);
+    background-attachment: fixed;
     color: var(--text-primary);
     min-height: 100vh;
     overflow-x: hidden;
@@ -44,18 +61,182 @@
   select,
   textarea {
     &:focus-visible {
-      outline: 2px solid var(--accent-pitch);
+      outline: 2px solid var(--accent-sky);
       outline-offset: 2px;
     }
   }
+}
+
+.font-orbitron {
+  font-family: var(--font-orbitron);
+}
+
+.font-viga {
+  font-family: var(--font-viga);
 }
 
 .font-display {
   font-family: var(--font-display);
 }
 
+.font-play {
+  font-family: var(--font-play);
+}
+
+.font-accent {
+  font-family: var(--font-accent);
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Expressive Football Matchday Animations (compositor-only) */
+@keyframes ugFloatUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ugScorePop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.75);
+  }
+  25% {
+    opacity: 1;
+    transform: translate3d(0, -14px, 0) scale(1.12);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -48px, 0) scale(0.95);
+  }
+}
+
+@keyframes ugShimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes ugSweep {
+  0% {
+    transform: translate3d(-110%, 0, 0) skewX(-18deg);
+  }
+  100% {
+    transform: translate3d(220%, 0, 0) skewX(-18deg);
+  }
+}
+
+@keyframes ugShake {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-6px, 0, 0);
+  }
+  40% {
+    transform: translate3d(6px, 0, 0);
+  }
+  60% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  80% {
+    transform: translate3d(4px, 0, 0);
+  }
+}
+
+@keyframes ugBurstParticle {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--tx, 0px), var(--ty, -60px), 0) scale(0.25);
+  }
+}
+
+@keyframes ugFloodlightSway {
+  0%, 100% {
+    transform: rotate(-18deg) translate3d(-4%, 0, 0);
+    opacity: 0.22;
+  }
+  50% {
+    transform: rotate(-12deg) translate3d(5%, 0, 0);
+    opacity: 0.34;
+  }
+}
+
+.anim-enter {
+  animation: ugFloatUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-enter-delay-1 {
+  animation: ugFloatUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both;
+}
+
+.anim-enter-delay-2 {
+  animation: ugFloatUp 0.65s cubic-bezier(0.16, 1, 0.3, 1) 0.16s both;
+}
+
+.anim-enter-delay-3 {
+  animation: ugFloatUp 0.7s cubic-bezier(0.16, 1, 0.3, 1) 0.24s both;
+}
+
+.anim-score-pop {
+  animation: ugScorePop 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.anim-shake {
+  animation: ugShake 0.38s ease-out;
+}
+
+.anim-gradient-text {
+  background-size: 220% 220%;
+  animation: ugShimmer 6s ease-in-out infinite;
+}
+
+.card-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.card-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.07),
+    transparent
+  );
+  transform: translate3d(-120%, 0, 0) skewX(-18deg);
+  pointer-events: none;
+}
+
+.card-sheen:hover::after {
+  animation: ugSweep 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.pitch-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(34, 211, 238, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(34, 197, 94, 0.045) 1px, transparent 1px);
+  background-size: 48px 48px;
 }
 
 @media (prefers-reduced-motion: reduce) {

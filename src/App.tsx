@@ -41,7 +41,7 @@ function AppShell() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#080C0A] text-[#F1F5F2]">
+    <div className="min-h-screen flex flex-col bg-[#060A0F] text-[#F1F5F9]">
       <Header />
       <main className="flex-1">{renderPage()}</main>
       <Footer />
