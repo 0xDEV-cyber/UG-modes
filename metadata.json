@@ -1,0 +1,6 @@
+{
+  "name": "UG MODS Football Quiz",
+  "description": "Test Your Football Knowledge. A competitive football trivia platform covering the FIFA World Cup, AFCON, Premier League, Champions League, La Liga, Ugandan Football, Football History, and International Football.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
