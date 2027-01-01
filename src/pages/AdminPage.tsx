@@ -32,6 +32,8 @@ export function AdminPage() {
     saveCategory,
     deleteCategory,
     syncSeedCatalog,
+    missingBankQuestionsCount,
+    autoAddMissingQuestions,
     loadAdminData,
   } = useApp();
 
@@ -301,12 +303,28 @@ export function AdminPage() {
     }
   };
 
+  const handleAutoAddQuestions = async () => {
+    setErrorMsg(null);
+    setBusyMsg('Checking question bank and adding missing questions...');
+    try {
+      const added = await autoAddMissingQuestions();
+      if (added === 0) {
+        setBusyMsg('All 160 built-in verified questions are already in the database.');
+      } else {
+        setBusyMsg(`Auto-added ${added} new verified questions without changing existing records.`);
+      }
+    } catch {
+      setBusyMsg(null);
+      setErrorMsg('Failed to auto-add new questions.');
+    }
+  };
+
   const handleSyncCatalog = async () => {
     setErrorMsg(null);
     setBusyMsg('Resetting starter catalog...');
     try {
       await syncSeedCatalog();
-      setBusyMsg('Starter catalog (8 categories, 48 questions, levels & badges) synced.');
+      setBusyMsg('Starter catalog (8 categories, 160 questions, levels & badges) synced.');
     } catch {
       setBusyMsg(null);
       setErrorMsg('Failed to sync starter catalog.');
@@ -330,14 +348,28 @@ export function AdminPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleSyncCatalog()}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#141C18] hover:bg-[#1B2520] border border-white/[0.12] text-sm font-medium text-[#F1F5F2] whitespace-nowrap shrink-0 self-start md:self-auto"
-        >
-          <Database className="w-4 h-4 text-[#22C55E]" aria-hidden="true" />
-          Reset Starter Catalog
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 self-start md:self-auto">
+          <button
+            type="button"
+            disabled={missingBankQuestionsCount === 0}
+            onClick={() => void handleAutoAddQuestions()}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] disabled:bg-[#141C18] disabled:text-[#6E7B73] disabled:border disabled:border-white/[0.08] text-sm font-semibold text-[#051109] whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            {missingBankQuestionsCount > 0
+              ? `Auto-Add Questions (+${missingBankQuestionsCount})`
+              : 'All Questions Synced'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleSyncCatalog()}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#141C18] hover:bg-[#1B2520] border border-white/[0.12] text-sm font-medium text-[#F1F5F2] whitespace-nowrap shrink-0"
+          >
+            <Database className="w-4 h-4 text-[#22C55E]" aria-hidden="true" />
+            Reset Starter Catalog
+          </button>
+        </div>
       </div>
 
       {/* Tabs */}

@@ -16,11 +16,11 @@ import {
   type DocumentData,
 } from 'firebase/firestore';
 import {
+  ALL_SEED_QUESTIONS,
   DEMO_LEADERBOARD_PROFILES,
   SEED_BADGES,
   SEED_CATEGORIES,
   SEED_LEVELS,
-  SEED_QUESTIONS,
 } from '../engine/seedData';
 import {
   applyAttemptToProfile,
@@ -86,6 +86,7 @@ function mapPublicProfile(data: DocumentData): PublicProfile {
     displayName: String(data.displayName),
     favoriteClub: typeof data.favoriteClub === 'string' ? data.favoriteClub : '',
     bio: typeof data.bio === 'string' ? data.bio : '',
+    showUsernamePublicly: data.showUsernamePublicly !== false,
     totalPoints: Number(data.totalPoints ?? 0),
     weeklyPoints: Number(data.weeklyPoints ?? 0),
     monthlyPoints: Number(data.monthlyPoints ?? 0),
@@ -181,8 +182,8 @@ export async function fetchQuestions(includeInactive = false): Promise<Question[
   const path = 'questions';
   try {
     const q = includeInactive
-      ? query(collection(db, path), limit(250))
-      : query(collection(db, path), where('isActive', '==', true), limit(250));
+      ? query(collection(db, path), limit(500))
+      : query(collection(db, path), where('isActive', '==', true), limit(500));
     const snap = await getDocs(q);
     return snap.docs.map((d) => mapQuestion(d.data()));
   } catch {
@@ -423,6 +424,7 @@ export async function ensureEmailPlayerAccount(params: {
       displayName,
       favoriteClub: '',
       bio: '',
+      showUsernamePublicly: true,
       totalPoints: 0,
       weeklyPoints: 0,
       monthlyPoints: 0,
@@ -448,12 +450,14 @@ export async function updatePlayerProfileMeta(params: {
   displayName: string;
   favoriteClub: string;
   bio: string;
+  showUsernamePublicly: boolean;
 }): Promise<void> {
   const { uid, currentUsername } = params;
   const nextUsername = params.username.trim();
   const nextDisplayName = params.displayName.trim().slice(0, 80);
   const nextClub = params.favoriteClub.trim().slice(0, 60);
   const nextBio = params.bio.trim().slice(0, 240);
+  const nextVisible = Boolean(params.showUsernamePublicly);
   const changingUsername = nextUsername.toLowerCase() !== currentUsername.toLowerCase();
 
   if (changingUsername) {
@@ -486,6 +490,7 @@ export async function updatePlayerProfileMeta(params: {
       displayName: nextDisplayName,
       favoriteClub: nextClub,
       bio: nextBio,
+      showUsernamePublicly: nextVisible,
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
@@ -719,6 +724,38 @@ export async function adminDeleteQuestion(questionId: string): Promise<void> {
   }
 }
 
+const QUESTION_BATCH_SIZE = 100;
+
+export async function adminAutoAddQuestions(missingQuestions: Question[]): Promise<number> {
+  if (missingQuestions.length === 0) return 0;
+  try {
+    let added = 0;
+    for (let i = 0; i < missingQuestions.length; i += QUESTION_BATCH_SIZE) {
+      const chunk = missingQuestions.slice(i, i + QUESTION_BATCH_SIZE);
+      const batch = writeBatch(db);
+      for (const q of chunk) {
+        batch.set(doc(db, 'questions', q.id), {
+          id: q.id,
+          categoryId: q.categoryId,
+          text: q.text.trim(),
+          options: q.options.map((o) => o.trim()),
+          correctIndex: q.correctIndex,
+          difficulty: q.difficulty,
+          explanation: q.explanation.trim(),
+          isActive: q.isActive,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      added += chunk.length;
+    }
+    return added;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'questions/autoAdd');
+  }
+}
+
 export async function adminSeedCatalogToFirestore(): Promise<void> {
   try {
     const batch1 = writeBatch(db);
@@ -744,22 +781,7 @@ export async function adminSeedCatalogToFirestore(): Promise<void> {
     }
     await batch1.commit();
 
-    const batch2 = writeBatch(db);
-    for (const q of SEED_QUESTIONS) {
-      batch2.set(doc(db, 'questions', q.id), {
-        id: q.id,
-        categoryId: q.categoryId,
-        text: q.text,
-        options: q.options,
-        correctIndex: q.correctIndex,
-        difficulty: q.difficulty,
-        explanation: q.explanation,
-        isActive: q.isActive,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await batch2.commit();
+    await adminAutoAddQuestions(ALL_SEED_QUESTIONS);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'seedCatalog');
   }

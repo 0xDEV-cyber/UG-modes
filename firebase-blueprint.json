@@ -141,6 +141,9 @@
           "type": "string",
           "maxLength": 240
         },
+        "showUsernamePublicly": {
+          "type": "boolean"
+        },
         "totalPoints": {
           "type": "number"
         },

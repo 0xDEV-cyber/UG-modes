@@ -5,6 +5,7 @@ import {
   advanceSession,
   calculateLevel,
   computeCategoryPointsFromSession,
+  countFreshQuestions,
   createQuizSession,
   finalizeSession,
   POINTS_PER_CORRECT,
@@ -28,6 +29,9 @@ export function PlayQuizPage() {
     profile,
     navigate,
     recordQuizCompletion,
+    seenQuestionIds,
+    markQuestionsSeen,
+    resetSeenQuestions,
   } = useApp();
 
   const [phase, setPhase] = useState<Phase>('setup');
@@ -43,6 +47,9 @@ export function PlayQuizPage() {
   const [unlockedBadges, setUnlockedBadges] = useState<string[]>([]);
   const [summaryXp, setSummaryXp] = useState(0);
   const [summaryLevelXp, setSummaryLevelXp] = useState(0);
+  const [recycledInSession, setRecycledInSession] = useState(0);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [historyNotice, setHistoryNotice] = useState<string | null>(null);
   const submittedSessionIds = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -57,35 +64,38 @@ export function PlayQuizPage() {
     [questions]
   );
 
-  const availableMatchingCount = useMemo(() => {
-    return questions.filter((q) => {
-      if (!q.isActive) return false;
-      if (selectedCategory !== 'all' && q.categoryId !== selectedCategory) return false;
-      if (selectedDifficulty !== 'all' && q.difficulty !== selectedDifficulty) return false;
-      return true;
-    }).length;
-  }, [questions, selectedCategory, selectedDifficulty]);
+  const poolStats = useMemo(
+    () => countFreshQuestions(questions, selectedCategory, selectedDifficulty, seenQuestionIds),
+    [questions, seenQuestionIds, selectedCategory, selectedDifficulty]
+  );
+  const availableMatchingCount = poolStats.totalActive;
 
   const startQuiz = useCallback(() => {
     setSetupError(null);
+    setHistoryNotice(null);
+    setResetConfirmOpen(false);
     if (availableMatchingCount === 0) {
       setSetupError('No active questions match this category and difficulty filter.');
       return;
     }
+    const targetCount = Math.min(selectedCount, availableMatchingCount);
     const newSession = createQuizSession({
       sessionId: `s-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       categoryId: selectedCategory,
       difficulty: selectedDifficulty,
-      count: Math.min(selectedCount, availableMatchingCount),
+      count: targetCount,
       questions,
+      excludeQuestionIds: seenQuestionIds,
       channel: 'web',
     });
+    const recycled = Math.max(0, newSession.questionIds.length - poolStats.freshCount);
+    setRecycledInSession(recycled);
     setSession(newSession);
     setLastRecord(null);
     setSaveNote(null);
     setUnlockedBadges([]);
     setPhase('playing');
-  }, [availableMatchingCount, questions, selectedCategory, selectedCount, selectedDifficulty]);
+  }, [availableMatchingCount, poolStats.freshCount, questions, seenQuestionIds, selectedCategory, selectedCount, selectedDifficulty]);
 
   // Honor ?autostart=1 for automated testing
   const autoStartedRef = useRef(false);
@@ -108,10 +118,11 @@ export function PlayQuizPage() {
       if (!session || !currentQuestion || lastRecord) return;
       const result = submitAnswer(session, currentQuestion, optionIdx);
       if (result.duplicate) return;
+      markQuestionsSeen([currentQuestion.id]);
       setSession(result.session);
       setLastRecord(result.record);
     },
-    [currentQuestion, lastRecord, session]
+    [currentQuestion, lastRecord, markQuestionsSeen, session]
   );
 
   const handleAdvance = useCallback(async () => {
@@ -262,12 +273,60 @@ export function PlayQuizPage() {
                 );
               })}
             </div>
-            <p className="text-xs text-[#6E7B73] mt-2 tabular-nums">
-              {availableMatchingCount} active questions available for this selection.
-              {selectedCount > availableMatchingCount && availableMatchingCount > 0
-                ? ` Round will include all ${availableMatchingCount}.`
-                : ''}
-            </p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mt-2.5">
+              <p className="text-xs text-[#9BA8A0] tabular-nums">
+                <span className="text-[#F1F5F2] font-medium">{availableMatchingCount}</span> active questions &middot;{' '}
+                <span className={poolStats.freshCount > 0 ? 'text-[#22C55E] font-medium' : 'text-[#EAB308] font-medium'}>
+                  {poolStats.freshCount} fresh for you
+                </span>
+                {selectedCount > availableMatchingCount && availableMatchingCount > 0
+                  ? ` (round will include all ${availableMatchingCount})`
+                  : poolStats.freshCount === 0 && availableMatchingCount > 0
+                    ? ' (older questions will shuffle in)'
+                    : ''}
+              </p>
+
+              {poolStats.seenCount > 0 && !resetConfirmOpen && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHistoryNotice(null);
+                    setResetConfirmOpen(true);
+                  }}
+                  className="text-xs text-[#9BA8A0] hover:text-[#F1F5F2] underline underline-offset-2 self-start sm:self-auto whitespace-nowrap"
+                >
+                  Reset question history
+                </button>
+              )}
+
+              {resetConfirmOpen && (
+                <div className="flex items-center gap-2 self-start sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetSeenQuestions();
+                      setResetConfirmOpen(false);
+                      setHistoryNotice(`History cleared — all ${availableMatchingCount} matching questions are fresh again.`);
+                    }}
+                    className="text-xs font-semibold text-[#22C55E] hover:text-[#4ADE80] whitespace-nowrap"
+                  >
+                    Confirm reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setResetConfirmOpen(false)}
+                    className="text-xs text-[#9BA8A0] hover:text-[#F1F5F2] whitespace-nowrap"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+            {historyNotice && (
+              <p role="status" className="text-xs text-[#86EFAC] mt-2">
+                {historyNotice}
+              </p>
+            )}
           </div>
 
           {setupError && (
@@ -318,12 +377,20 @@ export function PlayQuizPage() {
         </div>
 
         {/* Progress track */}
-        <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden mb-8">
+        <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden mb-4">
           <div
             className="h-full bg-[#22C55E] transition-all duration-300"
             style={{ width: `${progressPct}%` }}
           />
         </div>
+
+        {recycledInSession > 0 && (
+          <p className="text-xs text-[#9BA8A0] mb-5">
+            All fresh questions in this filter have been played — {recycledInSession} earlier{' '}
+            {recycledInSession === 1 ? 'question is' : 'questions are'} mixed into this round.
+          </p>
+        )}
+        {recycledInSession === 0 && <div className="mb-4" />}
 
         {/* Question surface */}
         <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] p-6 sm:p-8">

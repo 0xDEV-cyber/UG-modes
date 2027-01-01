@@ -1,14 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Eye,
   EyeOff,
+  Loader2,
   LogOut,
   Mail,
   RefreshCw,
   ShieldCheck,
+  XCircle,
 } from 'lucide-react';
 import { BrandMark } from '../components/BrandMark';
 import { useApp } from '../context/AppContext';
@@ -38,6 +40,7 @@ export function LoginPage() {
     requestPasswordReset,
     resendEmailVerification,
     refreshVerificationStatus,
+    checkUsernameAvailability,
     signOutUser,
     navigate,
   } = useApp();
@@ -50,6 +53,56 @@ export function LoginPage() {
   const [displayName, setDisplayName] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [usernameStatus, setUsernameStatus] = useState<
+    'idle' | 'checking' | 'available' | 'taken' | 'invalid'
+  >('idle');
+  const [usernameHint, setUsernameHint] = useState<string | null>(null);
+
+  // Live debounced username availability check on Register
+  useEffect(() => {
+    if (mode !== 'register') {
+      setUsernameStatus('idle');
+      setUsernameHint(null);
+      return;
+    }
+    const trimmed = username.trim();
+    if (!trimmed) {
+      setUsernameStatus('idle');
+      setUsernameHint(null);
+      return;
+    }
+    const err = validateUsername(trimmed);
+    if (err) {
+      setUsernameStatus('invalid');
+      setUsernameHint(err);
+      return;
+    }
+    let cancelled = false;
+    setUsernameStatus('checking');
+    setUsernameHint('Checking availability...');
+    const timer = window.setTimeout(() => {
+      void checkUsernameAvailability(trimmed)
+        .then((available) => {
+          if (cancelled) return;
+          if (available) {
+            setUsernameStatus('available');
+            setUsernameHint(`@${trimmed} is available and will be visible on leaderboards.`);
+          } else {
+            setUsernameStatus('taken');
+            setUsernameHint(`@${trimmed} is already taken. Try another username.`);
+          }
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setUsernameStatus('idle');
+          setUsernameHint(null);
+        });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [checkUsernameAvailability, mode, username]);
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
@@ -315,9 +368,33 @@ export function LoginPage() {
                   onChange={(e) => setUsername(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-lg bg-[#141C18] border border-white/[0.12] text-sm text-[#F1F5F2] placeholder:text-[#6E7B73]"
                 />
-                <p className="text-[11px] text-[#6E7B73] mt-1">
-                  Shown on leaderboards. Letters, numbers, underscores, and hyphens only.
-                </p>
+                {usernameStatus === 'idle' ? (
+                  <p className="text-[11px] text-[#9BA8A0] mt-1">
+                    Visible on public leaderboards. You can hide it later in Profile.
+                  </p>
+                ) : (
+                  <p
+                    role="status"
+                    className={`mt-1.5 flex items-start gap-1.5 text-xs leading-snug ${
+                      usernameStatus === 'available'
+                        ? 'text-[#22C55E]'
+                        : usernameStatus === 'checking'
+                          ? 'text-[#9BA8A0]'
+                          : 'text-[#FCA5A5]'
+                    }`}
+                  >
+                    {usernameStatus === 'checking' && (
+                      <Loader2 className="w-3.5 h-3.5 mt-0.5 animate-spin shrink-0" aria-hidden="true" />
+                    )}
+                    {usernameStatus === 'available' && (
+                      <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+                    )}
+                    {(usernameStatus === 'taken' || usernameStatus === 'invalid') && (
+                      <XCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{usernameHint}</span>
+                  </p>
+                )}
               </div>
 
               <div>

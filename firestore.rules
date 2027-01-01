@@ -88,7 +88,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'username', 'displayName', 'favoriteClub', 'bio',
+          'uid', 'username', 'displayName', 'favoriteClub', 'bio', 'showUsernamePublicly',
           'totalPoints', 'weeklyPoints', 'monthlyPoints',
           'xp', 'level', 'quizzesCompleted',
           'correctAnswers', 'totalAnswered', 'bestStreak',
@@ -100,6 +100,7 @@ service cloud.firestore {
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && (!('favoriteClub' in data) || (data.favoriteClub is string && data.favoriteClub.size() <= 60))
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 240))
+        && (!('showUsernamePublicly' in data) || data.showUsernamePublicly is bool)
         && data.totalPoints is int && data.totalPoints >= 0 && data.totalPoints <= 1000000
         && data.weeklyPoints is int && data.weeklyPoints >= 0 && data.weeklyPoints <= 1000000
         && data.monthlyPoints is int && data.monthlyPoints >= 0 && data.monthlyPoints <= 1000000
@@ -295,7 +296,7 @@ service cloud.firestore {
           isAdmin()
           || (
             isOwner(uid)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'favoriteClub', 'bio', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'favoriteClub', 'bio', 'showUsernamePublicly', 'updatedAt'])
           )
           || (
             isOwner(uid)

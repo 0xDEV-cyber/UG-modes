@@ -104,12 +104,92 @@ export function shuffleItems<T>(items: T[], rng: () => number = Math.random): T[
   return copy;
 }
 
+export function normalizeQuestionText(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/**
+ * Merges a primary authoritative question list (e.g. Firestore admin records)
+ * with built-in bank additions. Deduplicates by both question ID and normalized
+ * question text so admin edits and deactivations always take precedence.
+ */
+export function mergeQuestionBanks(primary: Question[], additions: Question[]): Question[] {
+  const result: Question[] = [];
+  const seenIds = new Set<string>();
+  const seenTexts = new Set<string>();
+
+  for (const q of primary) {
+    if (seenIds.has(q.id)) continue;
+    seenIds.add(q.id);
+    seenTexts.add(normalizeQuestionText(q.text));
+    result.push(q);
+  }
+
+  for (const q of additions) {
+    const norm = normalizeQuestionText(q.text);
+    if (seenIds.has(q.id) || seenTexts.has(norm)) continue;
+    seenIds.add(q.id);
+    seenTexts.add(norm);
+    result.push(q);
+  }
+
+  return result;
+}
+
+/**
+ * Returns questions from `bank` that do not yet exist in `existing`
+ * (checked by both ID and normalized question text).
+ */
+export function findMissingBankQuestions(existing: Question[], bank: Question[]): Question[] {
+  const seenIds = new Set<string>();
+  const seenTexts = new Set<string>();
+
+  for (const q of existing) {
+    seenIds.add(q.id);
+    seenTexts.add(normalizeQuestionText(q.text));
+  }
+
+  return bank.filter((q) => {
+    const norm = normalizeQuestionText(q.text);
+    if (seenIds.has(q.id) || seenTexts.has(norm)) return false;
+    seenIds.add(q.id);
+    seenTexts.add(norm);
+    return true;
+  });
+}
+
+export function countFreshQuestions(
+  questions: Question[],
+  categoryId: string,
+  difficulty: QuizDifficultyFilter,
+  seenIds: Iterable<string>
+): { totalActive: number; freshCount: number; seenCount: number } {
+  const seenSet = seenIds instanceof Set ? seenIds : new Set(seenIds);
+  let totalActive = 0;
+  let freshCount = 0;
+
+  for (const q of questions) {
+    if (!q.isActive) continue;
+    if (categoryId !== 'all' && q.categoryId !== categoryId) continue;
+    if (difficulty !== 'all' && q.difficulty !== difficulty) continue;
+    totalActive += 1;
+    if (!seenSet.has(q.id)) freshCount += 1;
+  }
+
+  return {
+    totalActive,
+    freshCount,
+    seenCount: totalActive - freshCount,
+  };
+}
+
 export function createQuizSession(params: {
   sessionId: string;
   categoryId: string;
   difficulty: QuizDifficultyFilter;
   count: number;
   questions: Question[];
+  excludeQuestionIds?: Iterable<string>;
   channel?: Channel;
   rng?: () => number;
   now?: Date;
@@ -120,21 +200,37 @@ export function createQuizSession(params: {
     difficulty,
     count,
     questions,
+    excludeQuestionIds,
     channel = 'web',
     rng = Math.random,
     now = new Date(),
   } = params;
 
-  const eligible = questions.filter((q) => {
-    if (!q.isActive) return false;
-    if (categoryId !== 'all' && q.categoryId !== categoryId) return false;
-    if (difficulty !== 'all' && q.difficulty !== difficulty) return false;
-    return true;
-  });
+  const uniqueEligible: Question[] = [];
+  const seenIdsInPool = new Set<string>();
 
-  const shuffled = shuffleItems(eligible, rng);
-  const clampedCount = Math.max(1, Math.min(20, count, shuffled.length));
-  const selected = shuffled.slice(0, clampedCount);
+  for (const q of questions) {
+    if (!q.isActive) continue;
+    if (categoryId !== 'all' && q.categoryId !== categoryId) continue;
+    if (difficulty !== 'all' && q.difficulty !== difficulty) continue;
+    if (seenIdsInPool.has(q.id)) continue;
+    seenIdsInPool.add(q.id);
+    uniqueEligible.push(q);
+  }
+
+  const excludedSet = excludeQuestionIds
+    ? excludeQuestionIds instanceof Set
+      ? excludeQuestionIds
+      : new Set(excludeQuestionIds)
+    : new Set<string>();
+
+  const unseen = uniqueEligible.filter((q) => !excludedSet.has(q.id));
+  const previouslySeen = uniqueEligible.filter((q) => excludedSet.has(q.id));
+
+  // Prioritize unseen questions first; recycle older questions only when unseen pool is exhausted
+  const prioritized = [...shuffleItems(unseen, rng), ...shuffleItems(previouslySeen, rng)];
+  const clampedCount = Math.max(1, Math.min(20, count, prioritized.length));
+  const selected = prioritized.slice(0, clampedCount);
 
   return {
     sessionId,
@@ -394,15 +490,17 @@ export function rankLeaderboard(
     else if (scope === 'category' && categoryId) points = p.categoryPoints[categoryId] ?? 0;
 
     const accuracy = p.totalAnswered > 0 ? Math.round((p.correctAnswers / p.totalAnswered) * 100) : 0;
+    const isHidden = p.showUsernamePublicly === false;
 
     return {
       uid: p.uid,
-      username: p.username,
-      displayName: p.displayName,
+      username: isHidden ? 'hidden' : p.username,
+      displayName: isHidden ? `Player #${p.uid.slice(0, 4).toUpperCase()}` : p.displayName,
       points,
       level: p.level,
       quizzesCompleted: p.quizzesCompleted,
       accuracy,
+      usernameHidden: isHidden,
     };
   });
 

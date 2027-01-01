@@ -1,4 +1,5 @@
 import type { BadgeDefinition, Category, LevelDefinition, PublicProfile, Question } from './types';
+import { EXPANDED_QUESTIONS } from './expandedQuestions';
 
 export const SEED_CATEGORIES: Category[] = [
   {
@@ -342,7 +343,7 @@ export const SEED_QUESTIONS: Question[] = [
   {
     id: 'ucl-03',
     categoryId: 'champions-league',
-    text: 'Who scored a dramatic 93rd-minute bicycle kick in the 2018 final against Liverpool? Wait — which player scored an overhead kick for Real Madrid in the 2018 final?',
+    text: 'Which player scored a stunning overhead bicycle kick for Real Madrid in the 2018 Champions League final against Liverpool?',
     options: ['Cristiano Ronaldo', 'Karim Benzema', 'Gareth Bale', 'Sergio Ramos'],
     correctIndex: 2,
     difficulty: 'medium',
@@ -635,6 +636,8 @@ SEED_QUESTIONS.forEach((q) => {
     q.text = 'Which player scored a stunning overhead kick for Real Madrid in the 2018 Champions League final?';
   }
 });
+
+export const ALL_SEED_QUESTIONS: Question[] = [...SEED_QUESTIONS, ...EXPANDED_QUESTIONS];
 
 export const DEMO_LEADERBOARD_PROFILES: Omit<PublicProfile, 'createdAtIso' | 'updatedAtIso'>[] = [
   {

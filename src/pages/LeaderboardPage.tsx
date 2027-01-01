@@ -155,8 +155,8 @@ export function LeaderboardPage() {
                           {row.displayName}
                           {isMe && <span className="text-xs text-[#22C55E] ml-2">You</span>}
                         </div>
-                        <div className="text-xs text-[#6E7B73] truncate">
-                          @{row.username}
+                        <div className="text-xs text-[#9BA8A0] truncate">
+                          {row.usernameHidden ? 'Username hidden' : `@${row.username}`}
                           <span className="sm:hidden"> &middot; Lv. {row.level} &middot; {row.accuracy}%</span>
                         </div>
                       </td>

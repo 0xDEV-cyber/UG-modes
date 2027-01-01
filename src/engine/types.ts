@@ -106,6 +106,7 @@ export interface PublicProfile {
   displayName: string;
   favoriteClub?: string;
   bio?: string;
+  showUsernamePublicly?: boolean;
   totalPoints: number;
   weeklyPoints: number;
   monthlyPoints: number;
@@ -130,6 +131,7 @@ export interface LeaderboardRow {
   level: number;
   quizzesCompleted: number;
   accuracy: number;
+  usernameHidden?: boolean;
 }
 
 export interface LevelProgress {

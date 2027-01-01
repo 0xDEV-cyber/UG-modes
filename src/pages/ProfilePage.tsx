@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Award, LogOut, Save } from 'lucide-react';
+import { Award, CheckCircle2, Eye, EyeOff, Loader2, LogOut, Save, XCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { maskEmail } from '../engine/emailAuth';
 import { calculateLevel, validateUsername } from '../engine/quizEngine';
@@ -12,6 +12,7 @@ export function ProfilePage() {
     levels,
     badges,
     categories,
+    checkUsernameAvailability,
     saveProfileMeta,
     signOutUser,
     navigate,
@@ -21,9 +22,16 @@ export function ProfilePage() {
   const [username, setUsername] = useState(profile?.username ?? '');
   const [favoriteClub, setFavoriteClub] = useState(profile?.favoriteClub ?? '');
   const [bio, setBio] = useState(profile?.bio ?? '');
+  const [showUsernamePublicly, setShowUsernamePublicly] = useState(
+    profile?.showUsernamePublicly !== false
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [usernameStatus, setUsernameStatus] = useState<
+    'idle' | 'checking' | 'available' | 'taken' | 'invalid'
+  >('idle');
+  const [usernameHint, setUsernameHint] = useState<string | null>(null);
 
   useEffect(() => {
     if (profile) {
@@ -31,8 +39,50 @@ export function ProfilePage() {
       setUsername(profile.username);
       setFavoriteClub(profile.favoriteClub ?? '');
       setBio(profile.bio ?? '');
+      setShowUsernamePublicly(profile.showUsernamePublicly !== false);
     }
   }, [profile]);
+
+  useEffect(() => {
+    if (!profile) return;
+    const trimmed = username.trim();
+    if (!trimmed || trimmed.toLowerCase() === profile.username.toLowerCase()) {
+      setUsernameStatus('idle');
+      setUsernameHint(null);
+      return;
+    }
+    const err = validateUsername(trimmed);
+    if (err) {
+      setUsernameStatus('invalid');
+      setUsernameHint(err);
+      return;
+    }
+    let cancelled = false;
+    setUsernameStatus('checking');
+    setUsernameHint('Checking availability...');
+    const timer = window.setTimeout(() => {
+      void checkUsernameAvailability(trimmed)
+        .then((available) => {
+          if (cancelled) return;
+          if (available) {
+            setUsernameStatus('available');
+            setUsernameHint(`@${trimmed} is available.`);
+          } else {
+            setUsernameStatus('taken');
+            setUsernameHint(`@${trimmed} is already taken.`);
+          }
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setUsernameStatus('idle');
+          setUsernameHint(null);
+        });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [checkUsernameAvailability, profile, username]);
 
   if (!isSignedIn || !profile) {
     return (
@@ -73,10 +123,16 @@ export function ProfilePage() {
 
     setSaving(true);
     try {
-      await saveProfileMeta({ username, displayName, favoriteClub, bio });
-      setSuccess('Profile saved successfully.');
-    } catch {
-      setError('Could not save your profile changes right now.');
+      await saveProfileMeta({
+        username,
+        displayName,
+        favoriteClub,
+        bio,
+        showUsernamePublicly,
+      });
+      setSuccess('Profile and visibility settings saved.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save your profile changes right now.');
     } finally {
       setSaving(false);
     }
@@ -143,9 +199,69 @@ export function ProfilePage() {
               onChange={(e) => setUsername(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-lg bg-[#141C18] border border-white/[0.12] text-sm text-[#F1F5F2] font-mono"
             />
-            <p className="text-xs text-[#6E7B73] mt-1">
-              Shown on public leaderboards. Letters, numbers, underscores, and hyphens only.
-            </p>
+            {usernameStatus === 'idle' ? (
+              <p className="text-xs text-[#9BA8A0] mt-1">
+                Letters, numbers, underscores, and hyphens only.
+              </p>
+            ) : (
+              <p
+                role="status"
+                className={`mt-1.5 flex items-center gap-1.5 text-xs ${
+                  usernameStatus === 'available'
+                    ? 'text-[#22C55E]'
+                    : usernameStatus === 'checking'
+                      ? 'text-[#9BA8A0]'
+                      : 'text-[#FCA5A5]'
+                }`}
+              >
+                {usernameStatus === 'checking' && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                )}
+                {usernameStatus === 'available' && (
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                )}
+                {(usernameStatus === 'taken' || usernameStatus === 'invalid') && (
+                  <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>{usernameHint}</span>
+              </p>
+            )}
+          </div>
+
+          <div className="rounded-lg bg-[#141C18] border border-white/[0.08] p-4 space-y-3">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[#F1F5F2] flex items-center gap-2">
+                  {showUsernamePublicly ? (
+                    <Eye className="w-4 h-4 text-[#22C55E] shrink-0" aria-hidden="true" />
+                  ) : (
+                    <EyeOff className="w-4 h-4 text-[#9BA8A0] shrink-0" aria-hidden="true" />
+                  )}
+                  Username Visibility on Leaderboards
+                </p>
+                <p className="text-xs text-[#9BA8A0] mt-1">
+                  {showUsernamePublicly
+                    ? `Publicly visible as ${displayName.trim() || profile.displayName} (@${username.trim() || profile.username}).`
+                    : `Hidden from public leaderboards — shown as Player #${profile.uid.slice(0, 4).toUpperCase()}.`}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={showUsernamePublicly}
+                aria-label="Toggle public username visibility on leaderboards"
+                onClick={() => setShowUsernamePublicly((prev) => !prev)}
+                className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors ${
+                  showUsernamePublicly ? 'bg-[#22C55E]' : 'bg-white/20'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-[#051109] transition-transform ${
+                    showUsernamePublicly ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
 
           <div>

@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -13,12 +14,16 @@ import {
   validatePassword,
   validatePasswordConfirmation,
 } from '../engine/emailAuth';
-import { validateUsername } from '../engine/quizEngine';
 import {
+  findMissingBankQuestions,
+  mergeQuestionBanks,
+  validateUsername,
+} from '../engine/quizEngine';
+import {
+  ALL_SEED_QUESTIONS,
   SEED_BADGES,
   SEED_CATEGORIES,
   SEED_LEVELS,
-  SEED_QUESTIONS,
 } from '../engine/seedData';
 import type {
   AppRoute,
@@ -39,6 +44,7 @@ import {
   signInWithEmail,
 } from '../services/firebase';
 import {
+  adminAutoAddQuestions,
   adminDeleteCategory,
   adminDeleteQuestion,
   adminFetchAllAttempts,
@@ -98,11 +104,13 @@ interface AppContextValue {
   resendEmailVerification: () => Promise<boolean>;
   refreshVerificationStatus: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
+  checkUsernameAvailability: (username: string) => Promise<boolean>;
   saveProfileMeta: (input: {
     username: string;
     displayName: string;
     favoriteClub: string;
     bio: string;
+    showUsernamePublicly: boolean;
   }) => Promise<void>;
 
   catalogLoading: boolean;
@@ -113,6 +121,11 @@ interface AppContextValue {
   leaderboardProfiles: PublicProfile[];
   userAttempts: QuizAttempt[];
   allAttempts: QuizAttempt[];
+  seenQuestionIds: string[];
+  markQuestionsSeen: (ids: string[]) => void;
+  resetSeenQuestions: () => void;
+  missingBankQuestionsCount: number;
+  autoAddMissingQuestions: () => Promise<number>;
   refreshCatalog: () => Promise<void>;
   refreshLeaderboard: () => Promise<void>;
   loadAdminData: () => Promise<void>;
@@ -176,12 +189,84 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [categories, setCategories] = useState<Category[]>(SEED_CATEGORIES);
-  const [questions, setQuestions] = useState<Question[]>(SEED_QUESTIONS);
+  const [firestoreQuestions, setFirestoreQuestions] = useState<Question[]>([]);
+  const [questions, setQuestions] = useState<Question[]>(ALL_SEED_QUESTIONS);
   const [levels, setLevels] = useState<LevelDefinition[]>(SEED_LEVELS);
   const [badges, setBadges] = useState<BadgeDefinition[]>(SEED_BADGES);
   const [leaderboardProfiles, setLeaderboardProfiles] = useState<PublicProfile[]>([]);
   const [userAttempts, setUserAttempts] = useState<QuizAttempt[]>([]);
   const [allAttempts, setAllAttempts] = useState<QuizAttempt[]>([]);
+
+  const seenStorageKey = `ugmods_seen_questions_${firebaseUser?.uid ?? 'guest'}`;
+  const seenResetKey = `ugmods_seen_reset_${firebaseUser?.uid ?? 'guest'}`;
+  const [localSeenIds, setLocalSeenIds] = useState<string[]>([]);
+  const [historyResetAtIso, setHistoryResetAtIso] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(seenStorageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setLocalSeenIds(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []);
+      const rawReset = window.localStorage.getItem(seenResetKey);
+      setHistoryResetAtIso(rawReset || null);
+    } catch {
+      setLocalSeenIds([]);
+      setHistoryResetAtIso(null);
+    }
+  }, [seenResetKey, seenStorageKey]);
+
+  const seenQuestionIds = useMemo(() => {
+    const merged = new Set<string>(localSeenIds);
+    for (const attempt of userAttempts) {
+      if (historyResetAtIso && attempt.createdAtIso <= historyResetAtIso) continue;
+      for (const qId of attempt.questionIds) {
+        merged.add(qId);
+      }
+    }
+    return Array.from(merged);
+  }, [historyResetAtIso, localSeenIds, userAttempts]);
+
+  const markQuestionsSeen = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      setLocalSeenIds((prev) => {
+        const nextSet = new Set(prev);
+        let changed = false;
+        for (const id of ids) {
+          if (!nextSet.has(id)) {
+            nextSet.add(id);
+            changed = true;
+          }
+        }
+        if (!changed) return prev;
+        const nextArr = Array.from(nextSet);
+        try {
+          window.localStorage.setItem(seenStorageKey, JSON.stringify(nextArr));
+        } catch {
+          // Ignore storage quota issues gracefully
+        }
+        return nextArr;
+      });
+    },
+    [seenStorageKey]
+  );
+
+  const resetSeenQuestions = useCallback(() => {
+    const nowIso = new Date().toISOString();
+    setLocalSeenIds([]);
+    setHistoryResetAtIso(nowIso);
+    try {
+      window.localStorage.removeItem(seenStorageKey);
+      window.localStorage.setItem(seenResetKey, nowIso);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [seenResetKey, seenStorageKey]);
+
+  const missingBankQuestionsCount = useMemo(
+    () => findMissingBankQuestions(firestoreQuestions, ALL_SEED_QUESTIONS).length,
+    [firestoreQuestions]
+  );
 
   const navigate = useCallback((nextRoute: AppRoute, preset?: QuizLaunchPreset) => {
     if (preset) {
@@ -215,7 +300,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         fetchBadges(),
       ]);
       if (cats.length > 0) setCategories(cats);
-      if (qs.length > 0) setQuestions(qs);
+      setFirestoreQuestions(qs);
+      // Merge authoritative Firestore records with built-in bank so all 160+ questions stay playable
+      setQuestions(mergeQuestionBanks(qs, ALL_SEED_QUESTIONS));
       if (lvls.length > 0) setLevels(lvls);
       if (bdgs.length > 0) setBadges(bdgs);
     } finally {
@@ -483,8 +570,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     navigate('home');
   }, [navigate]);
 
+  const checkUsernameAvailability = useCallback(
+    async (username: string): Promise<boolean> => {
+      return isUsernameAvailable(username, firebaseUser?.uid);
+    },
+    [firebaseUser?.uid]
+  );
+
   const saveProfileMeta = useCallback(
-    async (input: { username: string; displayName: string; favoriteClub: string; bio: string }) => {
+    async (input: {
+      username: string;
+      displayName: string;
+      favoriteClub: string;
+      bio: string;
+      showUsernamePublicly: boolean;
+    }) => {
       if (!firebaseUser || !profile) {
         throw new Error('Sign in with your email and password to update your profile.');
       }
@@ -495,6 +595,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         displayName: input.displayName,
         favoriteClub: input.favoriteClub,
         bio: input.bio,
+        showUsernamePublicly: input.showUsernamePublicly,
       });
       const updated: PublicProfile = {
         ...profile,
@@ -502,6 +603,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         displayName: input.displayName.trim(),
         favoriteClub: input.favoriteClub.trim(),
         bio: input.bio.trim(),
+        showUsernamePublicly: input.showUsernamePublicly,
         updatedAtIso: new Date().toISOString(),
       };
       setProfile(updated);
@@ -539,6 +641,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!result.alreadySubmitted) {
         setProfile(result.updatedProfile);
         setUserAttempts((prev) => [attempt, ...prev]);
+        markQuestionsSeen(attempt.questionIds);
         void refreshLeaderboard();
       }
       return {
@@ -547,7 +650,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         updatedProfile: result.updatedProfile,
       };
     },
-    [badges, firebaseUser, levels, profile, refreshLeaderboard]
+    [badges, firebaseUser, levels, markQuestionsSeen, profile, refreshLeaderboard]
   );
 
   const loadAdminData = useCallback(async () => {
@@ -568,6 +671,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const toggleQuestionActive = useCallback(
     async (questionId: string, isActive: boolean) => {
       await adminToggleQuestionActive(questionId, isActive);
+      setFirestoreQuestions((prev) =>
+        prev.map((item) => (item.id === questionId ? { ...item, isActive } : item))
+      );
       setQuestions((prev) =>
         prev.map((item) => (item.id === questionId ? { ...item, isActive } : item))
       );
@@ -577,6 +683,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const deleteQuestion = useCallback(async (questionId: string) => {
     await adminDeleteQuestion(questionId);
+    setFirestoreQuestions((prev) => prev.filter((item) => item.id !== questionId));
     setQuestions((prev) => prev.filter((item) => item.id !== questionId));
   }, []);
 
@@ -592,6 +699,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await adminDeleteCategory(categoryId);
     setCategories((prev) => prev.filter((item) => item.id !== categoryId));
   }, []);
+
+  const autoAddMissingQuestions = useCallback(async (): Promise<number> => {
+    const missing = findMissingBankQuestions(firestoreQuestions, ALL_SEED_QUESTIONS);
+    if (missing.length === 0) return 0;
+    const added = await adminAutoAddQuestions(missing);
+    await refreshCatalog(true);
+    return added;
+  }, [firestoreQuestions, refreshCatalog]);
 
   const syncSeedCatalog = useCallback(async () => {
     await adminSeedCatalogToFirestore();
@@ -622,6 +737,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         resendEmailVerification,
         refreshVerificationStatus,
         signOutUser,
+        checkUsernameAvailability,
         saveProfileMeta,
         catalogLoading,
         categories,
@@ -631,6 +747,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         leaderboardProfiles,
         userAttempts,
         allAttempts,
+        seenQuestionIds,
+        markQuestionsSeen,
+        resetSeenQuestions,
+        missingBankQuestionsCount,
+        autoAddMissingQuestions,
         refreshCatalog: () => refreshCatalog(isAdmin),
         refreshLeaderboard,
         loadAdminData,
