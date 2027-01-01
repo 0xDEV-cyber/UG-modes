@@ -92,8 +92,8 @@ export interface QuizAttempt {
 
 export interface PrivateUser {
   uid: string;
-  phoneNumber: string;
-  email?: string;
+  email: string;
+  phoneNumber?: string;
   displayName: string;
   username: string;
   role: 'player' | 'admin';

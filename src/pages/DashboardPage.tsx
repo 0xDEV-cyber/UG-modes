@@ -1,6 +1,6 @@
 import { ArrowRight, Award, Shield, Trophy } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { maskPhoneNumber } from '../engine/phoneAuth';
+import { maskEmail } from '../engine/emailAuth';
 import { calculateLevel } from '../engine/quizEngine';
 
 export function DashboardPage() {
@@ -70,7 +70,7 @@ export function DashboardPage() {
           </h1>
           <p className="text-sm text-[#9BA8A0] mt-1">
             @{profile.username}
-            {privateUser?.phoneNumber ? ` · ${maskPhoneNumber(privateUser.phoneNumber)}` : ''}
+            {privateUser?.email ? ` · ${maskEmail(privateUser.email)}` : ''}
             {profile.favoriteClub ? ` · ${profile.favoriteClub}` : ''}
             {` · Level ${lvlInfo.level} ${lvlInfo.title}`}
           </p>

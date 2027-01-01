@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Award, LogOut, Save } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { maskPhoneNumber } from '../engine/phoneAuth';
+import { maskEmail } from '../engine/emailAuth';
 import { calculateLevel, validateUsername } from '../engine/quizEngine';
 
 export function ProfilePage() {
@@ -180,9 +180,9 @@ export function ProfilePage() {
 
           <div className="pt-2 border-t border-white/[0.06]">
             <p className="text-xs text-[#6E7B73]">
-              Verified phone number (strictly private, never shown on leaderboards):{' '}
+              Account email (strictly private, never shown on leaderboards):{' '}
               <span className="text-[#9BA8A0] font-mono">
-                {privateUser?.phoneNumber ? maskPhoneNumber(privateUser.phoneNumber) : 'Not set'}
+                {privateUser?.email ? maskEmail(privateUser.email) : 'Not set'}
               </span>
             </p>
           </div>

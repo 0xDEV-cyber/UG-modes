@@ -156,7 +156,7 @@ export function PlayQuizPage() {
       }
     } else {
       setSummaryLevelXp(attempt.xpEarned);
-      setSaveNote('Playing as guest — sign in with your verified phone number to persist your score and appear on leaderboards.');
+      setSaveNote('Playing as guest — sign in with your email and password to persist your score and appear on leaderboards.');
     }
   }, [isSignedIn, lastRecord, privateUser, profile, questionsById, recordQuizCompletion, session]);
 

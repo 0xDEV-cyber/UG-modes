@@ -6,14 +6,13 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { onAuthStateChanged, signOut, type ConfirmationResult, type User } from 'firebase/auth';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
-  canResendOtp,
-  mapFirebasePhoneAuthError,
-  MAX_OTP_RESENDS,
-  OTP_RESEND_COOLDOWN_SECONDS,
-  validateOtpCode,
-} from '../engine/phoneAuth';
+  mapFirebaseEmailAuthError,
+  validateEmail,
+  validatePassword,
+  validatePasswordConfirmation,
+} from '../engine/emailAuth';
 import { validateUsername } from '../engine/quizEngine';
 import {
   SEED_BADGES,
@@ -34,10 +33,10 @@ import type {
 } from '../engine/types';
 import {
   auth,
-  clearRecaptchaVerifier,
-  getOrCreateRecaptchaVerifier,
-  sendPhoneOtp,
-  verifyPhoneOtp,
+  registerWithEmail,
+  sendResetPasswordEmail,
+  sendVerificationEmail,
+  signInWithEmail,
 } from '../services/firebase';
 import {
   adminDeleteCategory,
@@ -48,7 +47,7 @@ import {
   adminSeedCatalogToFirestore,
   adminToggleQuestionActive,
   checkIsAdmin,
-  ensurePhonePlayerAccount,
+  ensureEmailPlayerAccount,
   fetchBadges,
   fetchCategories,
   fetchLevels,
@@ -66,13 +65,6 @@ interface QuizLaunchPreset {
   count: number;
 }
 
-interface PendingRegistration {
-  mode: 'login' | 'register';
-  phoneE164: string;
-  username?: string;
-  displayName?: string;
-}
-
 interface AppContextValue {
   route: AppRoute;
   navigate: (route: AppRoute, preset?: QuizLaunchPreset) => void;
@@ -85,33 +77,26 @@ interface AppContextValue {
   profile: PublicProfile | null;
   isSignedIn: boolean;
   isAdmin: boolean;
+  emailVerified: boolean;
   authBusy: boolean;
   authError: string | null;
   authNotice: string | null;
   clearAuthError: () => void;
 
-  // Phone OTP verification flow state
-  otpStepActive: boolean;
-  pendingPhoneE164: string | null;
-  pendingMode: 'login' | 'register';
-  otpResendCount: number;
-  otpLastSentAtMs: number;
-  otpCooldownSeconds: number;
-  otpMaxResends: number;
-  sendOtp: (input: {
-    mode: 'login' | 'register';
-    phoneE164: string;
-    username?: string;
-    displayName?: string;
-    recaptchaContainerId: string;
+  registerWithEmailPassword: (input: {
+    email: string;
+    password: string;
+    confirmPassword: string;
+    username: string;
+    displayName: string;
   }) => Promise<boolean>;
-  resendOtp: (recaptchaContainerId: string) => Promise<boolean>;
-  verifyOtpAndComplete: (code: string) => Promise<{
-    ok: boolean;
-    existingAccountPreserved?: boolean;
-  }>;
-  resetOtpFlow: () => void;
-
+  signInWithEmailPassword: (input: {
+    email: string;
+    password: string;
+  }) => Promise<boolean>;
+  requestPasswordReset: (email: string) => Promise<boolean>;
+  resendEmailVerification: () => Promise<boolean>;
+  refreshVerificationStatus: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
   saveProfileMeta: (input: {
     username: string;
@@ -182,18 +167,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [privateUser, setPrivateUser] = useState<PrivateUser | null>(null);
   const [profile, setProfile] = useState<PublicProfile | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [emailVerified, setEmailVerified] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
-  // OTP state
-  const confirmationRef = useRef<ConfirmationResult | null>(null);
-  const pendingRegRef = useRef<PendingRegistration | null>(null);
-  const [otpStepActive, setOtpStepActive] = useState(false);
-  const [pendingPhoneE164, setPendingPhoneE164] = useState<string | null>(null);
-  const [pendingMode, setPendingMode] = useState<'login' | 'register'>('login');
-  const [otpResendCount, setOtpResendCount] = useState(0);
-  const [otpLastSentAtMs, setOtpLastSentAtMs] = useState(0);
+  const registeringRef = useRef(false);
 
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [categories, setCategories] = useState<Category[]>(SEED_CATEGORIES);
@@ -249,13 +228,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setLeaderboardProfiles(profiles);
   }, []);
 
-  // Load public catalog and leaderboard on startup
   useEffect(() => {
     void refreshCatalog(false);
     void refreshLeaderboard();
   }, [refreshCatalog, refreshLeaderboard]);
 
-  // Listen to Firebase Auth state (restores verified phone sessions on reload)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
@@ -263,22 +240,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setPrivateUser(null);
         setProfile(null);
         setIsAdmin(false);
+        setEmailVerified(false);
         setUserAttempts([]);
         setAllAttempts([]);
         setAuthReady(true);
         return;
       }
 
+      setEmailVerified(user.emailVerified);
       try {
-        const phone = user.phoneNumber ?? '';
-        const adminFlag = await checkIsAdmin(user.uid);
+        const email = user.email ?? '';
+        const adminFlag = await checkIsAdmin(user.uid, email, user.emailVerified);
         setIsAdmin(adminFlag);
 
-        // Wait if OTP registration form is mid-commit so we don't race username creation
-        if (!pendingRegRef.current) {
-          const account = await ensurePhonePlayerAccount({
+        // Skip auto-provisioning while explicit registration form is writing custom username
+        if (!registeringRef.current) {
+          const account = await ensureEmailPlayerAccount({
             uid: user.uid,
-            phoneNumber: phone,
+            email,
             isAdmin: adminFlag,
           });
           setPrivateUser(account.privateUser);
@@ -291,7 +270,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           void refreshCatalog(true);
         }
       } catch (err) {
-        console.error('Failed loading verified player account:', err);
+        console.error('Failed loading player account:', err);
       } finally {
         setAuthReady(true);
       }
@@ -304,189 +283,125 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setAuthNotice(null);
   }, []);
 
-  const resetOtpFlow = useCallback(() => {
-    confirmationRef.current = null;
-    pendingRegRef.current = null;
-    setOtpStepActive(false);
-    setPendingPhoneE164(null);
-    setOtpResendCount(0);
-    setOtpLastSentAtMs(0);
-    setAuthError(null);
-    setAuthNotice(null);
-    clearRecaptchaVerifier();
-  }, []);
-
-  const sendOtp = useCallback(
+  const registerWithEmailPassword = useCallback(
     async (input: {
-      mode: 'login' | 'register';
-      phoneE164: string;
-      username?: string;
-      displayName?: string;
-      recaptchaContainerId: string;
+      email: string;
+      password: string;
+      confirmPassword: string;
+      username: string;
+      displayName: string;
     }): Promise<boolean> => {
-      setAuthBusy(true);
       setAuthError(null);
       setAuthNotice(null);
 
+      const emailCheck = validateEmail(input.email);
+      if (!emailCheck.valid) {
+        setAuthError(emailCheck.error);
+        return false;
+      }
+      const userErr = validateUsername(input.username);
+      if (userErr) {
+        setAuthError(userErr);
+        return false;
+      }
+      const pwdErr = validatePassword(input.password);
+      if (pwdErr) {
+        setAuthError(pwdErr);
+        return false;
+      }
+      const confirmErr = validatePasswordConfirmation(input.password, input.confirmPassword);
+      if (confirmErr) {
+        setAuthError(confirmErr);
+        return false;
+      }
+
+      setAuthBusy(true);
+      registeringRef.current = true;
       try {
-        if (input.mode === 'register') {
-          const trimmedUsername = (input.username ?? '').trim();
-          const usernameError = validateUsername(trimmedUsername);
-          if (usernameError) {
-            setAuthError(usernameError);
-            return false;
-          }
-          // Pre-check username availability before consuming an SMS OTP
-          const available = await isUsernameAvailable(trimmedUsername);
-          if (!available) {
-            setAuthError('That username is already taken. Choose a different username.');
-            return false;
-          }
+        const trimmedUsername = input.username.trim();
+        const available = await isUsernameAvailable(trimmedUsername);
+        if (!available) {
+          setAuthError('That username is already taken. Choose a different username.');
+          return false;
         }
 
-        const verifier = getOrCreateRecaptchaVerifier(
-          input.recaptchaContainerId,
-          'normal',
-          () => {
-            setAuthError('reCAPTCHA expired. Please tick the verification box again.');
-          }
-        );
-
-        const confirmation = await sendPhoneOtp(input.phoneE164, verifier);
-        confirmationRef.current = confirmation;
-        pendingRegRef.current = {
-          mode: input.mode,
-          phoneE164: input.phoneE164,
-          username: input.username?.trim(),
-          displayName: input.displayName?.trim(),
-        };
-        setPendingMode(input.mode);
-        setPendingPhoneE164(input.phoneE164);
-        setOtpStepActive(true);
-        setOtpResendCount(0);
-        setOtpLastSentAtMs(Date.now());
-        setAuthNotice('A 6-digit SMS verification code has been sent to your phone.');
-        return true;
-      } catch (err) {
-        clearRecaptchaVerifier();
-        setAuthError(mapFirebasePhoneAuthError(err));
-        return false;
-      } finally {
-        setAuthBusy(false);
-      }
-    },
-    []
-  );
-
-  const resendOtp = useCallback(
-    async (recaptchaContainerId: string): Promise<boolean> => {
-      const pending = pendingRegRef.current;
-      if (!pending) {
-        setAuthError('Enter your phone number again to request a new code.');
-        return false;
-      }
-
-      const check = canResendOtp(
-        { resendCount: otpResendCount, lastSentAtMs: otpLastSentAtMs },
-        Date.now(),
-        MAX_OTP_RESENDS,
-        OTP_RESEND_COOLDOWN_SECONDS
-      );
-      if (!check.allowed) {
-        setAuthError(check.reason);
-        return false;
-      }
-
-      setAuthBusy(true);
-      setAuthError(null);
-      setAuthNotice(null);
-      try {
-        // Recreate verifier cleanly for Firebase resend
-        clearRecaptchaVerifier();
-        const verifier = getOrCreateRecaptchaVerifier(
-          recaptchaContainerId,
-          'normal',
-          () => {
-            setAuthError('reCAPTCHA expired. Please verify again before resending.');
-          }
-        );
-        const confirmation = await sendPhoneOtp(pending.phoneE164, verifier);
-        confirmationRef.current = confirmation;
-        setOtpResendCount((prev) => prev + 1);
-        setOtpLastSentAtMs(Date.now());
-        setAuthNotice('A new 6-digit verification code has been sent via SMS.');
-        return true;
-      } catch (err) {
-        clearRecaptchaVerifier();
-        setAuthError(mapFirebasePhoneAuthError(err));
-        return false;
-      } finally {
-        setAuthBusy(false);
-      }
-    },
-    [otpLastSentAtMs, otpResendCount]
-  );
-
-  const verifyOtpAndComplete = useCallback(
-    async (code: string): Promise<{ ok: boolean; existingAccountPreserved?: boolean }> => {
-      const otpCheck = validateOtpCode(code);
-      if (!otpCheck.valid) {
-        setAuthError(otpCheck.error);
-        return { ok: false };
-      }
-      const confirmation = confirmationRef.current;
-      const pending = pendingRegRef.current;
-      if (!confirmation || !pending) {
-        setAuthError('Your verification session expired. Request a new SMS code.');
-        return { ok: false };
-      }
-
-      setAuthBusy(true);
-      setAuthError(null);
-      setAuthNotice(null);
-
-      try {
-        const credential = await verifyPhoneOtp(confirmation, otpCheck.cleaned);
-        const verifiedUser = credential.user;
-        const verifiedPhone = verifiedUser.phoneNumber || pending.phoneE164;
-        const adminFlag = await checkIsAdmin(verifiedUser.uid);
-
-        const account = await ensurePhonePlayerAccount({
-          uid: verifiedUser.uid,
-          phoneNumber: verifiedPhone,
-          username: pending.mode === 'register' ? pending.username : undefined,
-          displayName: pending.mode === 'register' ? pending.displayName : undefined,
+        const user = await registerWithEmail(emailCheck.normalized, input.password);
+        const adminFlag = await checkIsAdmin(user.uid, user.email, user.emailVerified);
+        const account = await ensureEmailPlayerAccount({
+          uid: user.uid,
+          email: user.email || emailCheck.normalized,
+          username: trimmedUsername,
+          displayName: input.displayName.trim() || trimmedUsername,
           isAdmin: adminFlag,
         });
 
+        // Fire verification email cleanly without blocking registration
+        try {
+          await sendVerificationEmail(user);
+          setAuthNotice('Account created! We sent a verification link to your email.');
+        } catch {
+          setAuthNotice('Account created! You can start playing and saving scores immediately.');
+        }
+
+        setFirebaseUser(user);
+        setEmailVerified(user.emailVerified);
         setIsAdmin(adminFlag);
-        setFirebaseUser(verifiedUser);
         setPrivateUser(account.privateUser);
         setProfile(account.profile);
+        setUserAttempts([]);
+        void refreshLeaderboard();
+        return true;
+      } catch (err) {
+        setAuthError(mapFirebaseEmailAuthError(err));
+        return false;
+      } finally {
+        registeringRef.current = false;
+        setAuthBusy(false);
+      }
+    },
+    [refreshLeaderboard]
+  );
 
-        const attempts = await fetchUserAttempts(verifiedUser.uid);
+  const signInWithEmailPassword = useCallback(
+    async (input: { email: string; password: string }): Promise<boolean> => {
+      setAuthError(null);
+      setAuthNotice(null);
+
+      const emailCheck = validateEmail(input.email);
+      if (!emailCheck.valid) {
+        setAuthError(emailCheck.error);
+        return false;
+      }
+      if (!input.password) {
+        setAuthError('Enter your password.');
+        return false;
+      }
+
+      setAuthBusy(true);
+      try {
+        const user = await signInWithEmail(emailCheck.normalized, input.password);
+        const adminFlag = await checkIsAdmin(user.uid, user.email, user.emailVerified);
+        const account = await ensureEmailPlayerAccount({
+          uid: user.uid,
+          email: user.email || emailCheck.normalized,
+          isAdmin: adminFlag,
+        });
+
+        setFirebaseUser(user);
+        setEmailVerified(user.emailVerified);
+        setIsAdmin(adminFlag);
+        setPrivateUser(account.privateUser);
+        setProfile(account.profile);
+        const attempts = await fetchUserAttempts(user.uid);
         setUserAttempts(attempts);
         void refreshLeaderboard();
         if (adminFlag) {
           void refreshCatalog(true);
         }
-
-        // Clear OTP state
-        confirmationRef.current = null;
-        pendingRegRef.current = null;
-        setOtpStepActive(false);
-        setPendingPhoneE164(null);
-        setOtpResendCount(0);
-        setOtpLastSentAtMs(0);
-        clearRecaptchaVerifier();
-
-        return {
-          ok: true,
-          existingAccountPreserved: pending.mode === 'register' && !account.isNewAccount,
-        };
+        return true;
       } catch (err) {
-        setAuthError(mapFirebasePhoneAuthError(err));
-        return { ok: false };
+        setAuthError(mapFirebaseEmailAuthError(err));
+        return false;
       } finally {
         setAuthBusy(false);
       }
@@ -494,22 +409,84 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [refreshCatalog, refreshLeaderboard]
   );
 
+  const requestPasswordReset = useCallback(async (email: string): Promise<boolean> => {
+    setAuthError(null);
+    setAuthNotice(null);
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.valid) {
+      setAuthError(emailCheck.error);
+      return false;
+    }
+    setAuthBusy(true);
+    try {
+      await sendResetPasswordEmail(emailCheck.normalized);
+      setAuthNotice('Password reset link sent. Check your email inbox (and spam folder).');
+      return true;
+    } catch (err) {
+      setAuthError(mapFirebaseEmailAuthError(err));
+      return false;
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const resendEmailVerification = useCallback(async (): Promise<boolean> => {
+    if (!firebaseUser) return false;
+    setAuthError(null);
+    setAuthNotice(null);
+    setAuthBusy(true);
+    try {
+      await sendVerificationEmail(firebaseUser);
+      setAuthNotice('Verification email sent. Check your inbox and click the link.');
+      return true;
+    } catch (err) {
+      setAuthError(mapFirebaseEmailAuthError(err));
+      return false;
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [firebaseUser]);
+
+  const refreshVerificationStatus = useCallback(async (): Promise<boolean> => {
+    if (!firebaseUser) return false;
+    setAuthBusy(true);
+    try {
+      await firebaseUser.reload();
+      await firebaseUser.getIdToken(true);
+      const verified = firebaseUser.emailVerified;
+      setEmailVerified(verified);
+      const adminFlag = await checkIsAdmin(firebaseUser.uid, firebaseUser.email, verified);
+      setIsAdmin(adminFlag);
+      if (adminFlag) {
+        void refreshCatalog(true);
+      }
+      return verified;
+    } catch (err) {
+      setAuthError(mapFirebaseEmailAuthError(err));
+      return false;
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [firebaseUser, refreshCatalog]);
+
   const signOutUser = useCallback(async () => {
-    resetOtpFlow();
     await signOut(auth);
     setFirebaseUser(null);
     setPrivateUser(null);
     setProfile(null);
     setIsAdmin(false);
+    setEmailVerified(false);
     setUserAttempts([]);
     setAllAttempts([]);
+    setAuthError(null);
+    setAuthNotice(null);
     navigate('home');
-  }, [navigate, resetOtpFlow]);
+  }, [navigate]);
 
   const saveProfileMeta = useCallback(
     async (input: { username: string; displayName: string; favoriteClub: string; bio: string }) => {
       if (!firebaseUser || !profile) {
-        throw new Error('Sign in with your phone number to update your profile.');
+        throw new Error('Sign in with your email and password to update your profile.');
       }
       await updatePlayerProfileMeta({
         uid: firebaseUser.uid,
@@ -634,21 +611,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         profile,
         isSignedIn: Boolean(firebaseUser),
         isAdmin,
+        emailVerified,
         authBusy,
         authError,
         authNotice,
         clearAuthError,
-        otpStepActive,
-        pendingPhoneE164,
-        pendingMode,
-        otpResendCount,
-        otpLastSentAtMs,
-        otpCooldownSeconds: OTP_RESEND_COOLDOWN_SECONDS,
-        otpMaxResends: MAX_OTP_RESENDS,
-        sendOtp,
-        resendOtp,
-        verifyOtpAndComplete,
-        resetOtpFlow,
+        registerWithEmailPassword,
+        signInWithEmailPassword,
+        requestPasswordReset,
+        resendEmailVerification,
+        refreshVerificationStatus,
         signOutUser,
         saveProfileMeta,
         catalogLoading,

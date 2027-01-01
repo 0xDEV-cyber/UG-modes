@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Database, Lock, Pencil, Plus, Power, Trash2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { maskPhoneNumber } from '../engine/phoneAuth';
+import { maskEmail } from '../engine/emailAuth';
 import {
   sanitizeSlug,
   validateCategoryInput,
@@ -15,8 +15,12 @@ export function AdminPage() {
   const {
     isSignedIn,
     isAdmin,
+    emailVerified,
     firebaseUser,
     privateUser,
+    authBusy,
+    resendEmailVerification,
+    refreshVerificationStatus,
     navigate,
     categories,
     questions,
@@ -80,22 +84,50 @@ export function AdminPage() {
           {!isSignedIn ? (
             <>
               <p className="text-sm text-[#9BA8A0] leading-relaxed mb-6">
-                Sign in with an authorized administrator phone number using 6-digit SMS verification to manage questions, categories, players, and game statistics.
+                Sign in with your authorized administrator email and password to manage questions, categories, players, and game statistics.
               </p>
               <button
                 type="button"
                 onClick={() => navigate('login')}
                 className="w-full py-3 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#051109] font-semibold text-sm transition-colors"
               >
-                Sign In with Phone
+                Sign In with Email
               </button>
+            </>
+          ) : !emailVerified ? (
+            <>
+              <p className="text-sm text-[#9BA8A0] leading-relaxed mb-5">
+                Signed in as{' '}
+                <span className="font-mono text-[#F1F5F2]">
+                  {privateUser?.email ? maskEmail(privateUser.email) : 'player'}
+                </span>
+                . Please verify your email address first — administrator access requires a verified email.
+              </p>
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => void resendEmailVerification()}
+                  className="w-full py-3 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#051109] font-semibold text-sm transition-colors disabled:opacity-60"
+                >
+                  Send Verification Email
+                </button>
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => void refreshVerificationStatus()}
+                  className="w-full py-3 rounded-lg bg-[#141C18] hover:bg-[#1B2520] border border-white/[0.12] text-[#F1F5F2] font-semibold text-sm transition-colors disabled:opacity-60"
+                >
+                  I Have Verified — Check Again
+                </button>
+              </div>
             </>
           ) : (
             <>
               <p className="text-sm text-[#9BA8A0] leading-relaxed mb-4">
                 Your signed-in account (
                 <span className="font-mono text-[#F1F5F2]">
-                  {privateUser?.phoneNumber ? maskPhoneNumber(privateUser.phoneNumber) : 'verified player'}
+                  {privateUser?.email ? maskEmail(privateUser.email) : 'verified user'}
                 </span>
                 ) does not currently have administrator permissions.
               </p>

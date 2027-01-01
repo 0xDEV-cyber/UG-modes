@@ -127,11 +127,11 @@ function mapAttempt(data: DocumentData): QuizAttempt {
   };
 }
 
-function mapPrivateUser(data: DocumentData, fallbackPhone = ''): PrivateUser {
+function mapPrivateUser(data: DocumentData, fallbackEmail = ''): PrivateUser {
   return {
     uid: String(data.uid),
-    phoneNumber: typeof data.phoneNumber === 'string' ? data.phoneNumber : fallbackPhone,
-    email: typeof data.email === 'string' ? data.email : undefined,
+    email: typeof data.email === 'string' ? data.email : fallbackEmail,
+    phoneNumber: typeof data.phoneNumber === 'string' ? data.phoneNumber : undefined,
     displayName: String(data.displayName),
     username: String(data.username),
     role: data.role === 'admin' ? 'admin' : 'player',
@@ -139,13 +139,22 @@ function mapPrivateUser(data: DocumentData, fallbackPhone = ''): PrivateUser {
   };
 }
 
-export async function checkIsAdmin(uid: string): Promise<boolean> {
+const BOOTSTRAP_ADMIN_EMAIL = 'arigyewisdom7@gmail.com';
+
+export async function checkIsAdmin(
+  uid: string,
+  email?: string | null,
+  emailVerified = false
+): Promise<boolean> {
+  if (!emailVerified) return false;
+  if (email && email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL) {
+    return true;
+  }
   const path = `admins/${uid}`;
   try {
     const snap = await getDoc(doc(db, 'admins', uid));
     return snap.exists();
   } catch (error) {
-    // Non-admins querying their own non-existent /admins/{uid} doc succeed with exists() == false
     if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
       return false;
     }
@@ -255,7 +264,7 @@ export async function isUsernameAvailable(username: string, currentUid?: string)
 
 export async function loadPlayerAccount(
   uid: string,
-  phoneFallback = ''
+  emailFallback = ''
 ): Promise<{ privateUser: PrivateUser | null; profile: PublicProfile | null }> {
   try {
     const [uSnap, pSnap] = await Promise.all([
@@ -263,7 +272,7 @@ export async function loadPlayerAccount(
       getDoc(doc(db, 'publicProfiles', uid)),
     ]);
     return {
-      privateUser: uSnap.exists() ? mapPrivateUser(uSnap.data(), phoneFallback) : null,
+      privateUser: uSnap.exists() ? mapPrivateUser(uSnap.data(), emailFallback) : null,
       profile: pSnap.exists() ? mapPublicProfile(pSnap.data()) : null,
     };
   } catch (error) {
@@ -271,9 +280,9 @@ export async function loadPlayerAccount(
   }
 }
 
-export async function ensurePhonePlayerAccount(params: {
+export async function ensureEmailPlayerAccount(params: {
   uid: string;
-  phoneNumber: string;
+  email: string;
   username?: string;
   displayName?: string;
   isAdmin: boolean;
@@ -282,15 +291,15 @@ export async function ensurePhonePlayerAccount(params: {
   profile: PublicProfile;
   isNewAccount: boolean;
 }> {
-  const { uid, phoneNumber, isAdmin } = params;
-  const existing = await loadPlayerAccount(uid, phoneNumber);
+  const { uid, email, isAdmin } = params;
+  const existing = await loadPlayerAccount(uid, email);
 
-  // Returning verified player: preserve all existing scores, levels, badges, and progress!
+  // Returning player: preserve all existing scores, levels, badges, and progress!
   if (existing.privateUser && existing.profile) {
     return {
       privateUser: {
         ...existing.privateUser,
-        phoneNumber: existing.privateUser.phoneNumber || phoneNumber,
+        email: existing.privateUser.email || email,
         role: isAdmin ? 'admin' : existing.privateUser.role,
       },
       profile: existing.profile,
@@ -298,14 +307,14 @@ export async function ensurePhonePlayerAccount(params: {
     };
   }
 
-  // If a profile already existed (e.g., partial legacy account), keep its progress and create missing user doc
+  // Partial legacy account: preserve existing public profile and create missing private user doc
   if (!existing.privateUser && existing.profile) {
     const safeUsername = existing.profile.username;
     const safeDisplay = existing.profile.displayName;
     try {
       await setDoc(doc(db, 'users', uid), {
         uid,
-        phoneNumber,
+        email,
         displayName: safeDisplay,
         username: safeUsername,
         role: 'player',
@@ -318,7 +327,7 @@ export async function ensurePhonePlayerAccount(params: {
     return {
       privateUser: {
         uid,
-        phoneNumber,
+        email,
         displayName: safeDisplay,
         username: safeUsername,
         role: isAdmin ? 'admin' : 'player',
@@ -331,7 +340,8 @@ export async function ensurePhonePlayerAccount(params: {
 
   // New player account: enforce unique username reservation before writing docs
   const requestedUsername = (params.username ?? '').trim();
-  const baseSlug = sanitizeSlug(requestedUsername || `player_${uid.slice(0, 6)}`, 'player').slice(0, 24);
+  const emailPrefix = email.split('@')[0] ?? 'player';
+  const baseSlug = sanitizeSlug(requestedUsername || emailPrefix, 'player').slice(0, 24);
   let chosenUsername = baseSlug.length >= 2 ? baseSlug : `player_${uid.slice(0, 4)}`;
 
   if (requestedUsername) {
@@ -340,7 +350,6 @@ export async function ensurePhonePlayerAccount(params: {
       throw new Error('That username is already taken. Choose a different username.');
     }
   } else {
-    // Auto-generated fallback username for users who signed in directly via phone without registering first
     let available = await isUsernameAvailable(chosenUsername, uid);
     let suffix = 1;
     while (!available && suffix <= 20) {
@@ -362,10 +371,10 @@ export async function ensurePhonePlayerAccount(params: {
       username: chosenUsername,
       createdAt: serverTimestamp(),
     });
-    // 2. Private user record (phoneNumber strictly isolated here)
+    // 2. Private user record (email strictly isolated here)
     batch.set(doc(db, 'users', uid), {
       uid,
-      phoneNumber,
+      email,
       displayName,
       username: chosenUsername,
       role: 'player',
@@ -402,7 +411,7 @@ export async function ensurePhonePlayerAccount(params: {
   return {
     privateUser: {
       uid,
-      phoneNumber,
+      email,
       displayName,
       username: chosenUsername,
       role: isAdmin ? 'admin' : 'player',

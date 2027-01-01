@@ -1,18 +1,26 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, LogOut, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  LogOut,
+  Mail,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
 import { BrandMark } from '../components/BrandMark';
 import { useApp } from '../context/AppContext';
 import {
-  COMMON_COUNTRY_CODES,
-  DEFAULT_COUNTRY_CODE,
-  getResendCooldownRemaining,
-  maskPhoneNumber,
-  validateOtpCode,
-  validatePhoneNumber,
-} from '../engine/phoneAuth';
+  maskEmail,
+  validateEmail,
+  validatePassword,
+  validatePasswordConfirmation,
+} from '../engine/emailAuth';
 import { validateUsername } from '../engine/quizEngine';
 
-const RECAPTCHA_CONTAINER_ID = 'recaptcha-container';
+type AuthMode = 'login' | 'register' | 'reset';
 
 export function LoginPage() {
   const {
@@ -20,149 +28,99 @@ export function LoginPage() {
     privateUser,
     profile,
     isAdmin,
+    emailVerified,
     authBusy,
     authError,
     authNotice,
     clearAuthError,
-    otpStepActive,
-    pendingPhoneE164,
-    pendingMode,
-    otpResendCount,
-    otpLastSentAtMs,
-    otpCooldownSeconds,
-    otpMaxResends,
-    sendOtp,
-    resendOtp,
-    verifyOtpAndComplete,
-    resetOtpFlow,
+    registerWithEmailPassword,
+    signInWithEmailPassword,
+    requestPasswordReset,
+    resendEmailVerification,
+    refreshVerificationStatus,
     signOutUser,
     navigate,
   } = useApp();
 
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [countryCode, setCountryCode] = useState<string>(DEFAULT_COUNTRY_CODE);
-  const [phoneInput, setPhoneInput] = useState('');
+  const [mode, setMode] = useState<AuthMode>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [otpCode, setOtpCode] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
-  const [preservedNotice, setPreservedNotice] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // Tick countdown timer every second while waiting for SMS OTP resend cooldown
-  useEffect(() => {
-    if (!otpStepActive || !otpLastSentAtMs) return;
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [otpStepActive, otpLastSentAtMs]);
-
-  // Cleanup reCAPTCHA cleanly if user leaves LoginPage before completing verification
-  useEffect(() => {
-    return () => {
-      if (!otpStepActive) return;
-      // Leave verifier only if still in flow? No, DOM container unmounts on route change.
-      resetOtpFlow();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const selectedCountry = useMemo(
-    () => COMMON_COUNTRY_CODES.find((c) => c.code === countryCode) ?? COMMON_COUNTRY_CODES[0],
-    [countryCode]
-  );
-
-  const cooldownRemaining = otpStepActive
-    ? getResendCooldownRemaining(
-        { resendCount: otpResendCount, lastSentAtMs: otpLastSentAtMs },
-        nowMs,
-        otpCooldownSeconds
-      )
-    : 0;
-  const resendsRemaining = Math.max(0, otpMaxResends - otpResendCount);
-
-  const switchMode = (next: 'login' | 'register') => {
+  const switchMode = (next: AuthMode) => {
     setMode(next);
     setLocalError(null);
-    setPreservedNotice(null);
+    setPassword('');
+    setConfirmPassword('');
     clearAuthError();
   };
 
-  const handleSendOtp = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalError(null);
-    setPreservedNotice(null);
     clearAuthError();
 
-    const phoneCheck = validatePhoneNumber(phoneInput, countryCode);
-    if (!phoneCheck.valid) {
-      setLocalError(phoneCheck.error);
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.valid) {
+      setLocalError(emailCheck.error);
       return;
     }
 
-    if (mode === 'register') {
-      const userErr = validateUsername(username);
-      if (userErr) {
-        setLocalError(userErr);
+    if (mode === 'reset') {
+      await requestPasswordReset(emailCheck.normalized);
+      return;
+    }
+
+    if (mode === 'login') {
+      if (!password) {
+        setLocalError('Enter your password.');
         return;
       }
-    }
-
-    const ok = await sendOtp({
-      mode,
-      phoneE164: phoneCheck.normalized,
-      username: mode === 'register' ? username.trim() : undefined,
-      displayName: mode === 'register' ? displayName.trim() || username.trim() : undefined,
-      recaptchaContainerId: RECAPTCHA_CONTAINER_ID,
-    });
-    if (ok) {
-      setOtpCode('');
-      setNowMs(Date.now());
-    }
-  };
-
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLocalError(null);
-    setPreservedNotice(null);
-    clearAuthError();
-
-    const otpCheck = validateOtpCode(otpCode);
-    if (!otpCheck.valid) {
-      setLocalError(otpCheck.error);
+      const ok = await signInWithEmailPassword({
+        email: emailCheck.normalized,
+        password,
+      });
+      if (ok) {
+        navigate('dashboard');
+      }
       return;
     }
 
-    const res = await verifyOtpAndComplete(otpCheck.cleaned);
-    if (res.ok) {
-      if (res.existingAccountPreserved) {
-        setPreservedNotice('This phone number already had an account — your existing scores, level, and badges were preserved.');
-      } else {
-        navigate('dashboard');
-      }
+    // Register mode
+    const userErr = validateUsername(username);
+    if (userErr) {
+      setLocalError(userErr);
+      return;
     }
-  };
+    const pwdErr = validatePassword(password);
+    if (pwdErr) {
+      setLocalError(pwdErr);
+      return;
+    }
+    const confirmErr = validatePasswordConfirmation(password, confirmPassword);
+    if (confirmErr) {
+      setLocalError(confirmErr);
+      return;
+    }
 
-  const handleResend = async () => {
-    setLocalError(null);
-    clearAuthError();
-    const ok = await resendOtp(RECAPTCHA_CONTAINER_ID);
+    const ok = await registerWithEmailPassword({
+      email: emailCheck.normalized,
+      password,
+      confirmPassword,
+      username: username.trim(),
+      displayName: displayName.trim() || username.trim(),
+    });
     if (ok) {
-      setOtpCode('');
-      setNowMs(Date.now());
+      navigate('dashboard');
     }
-  };
-
-  const handleChangeNumber = () => {
-    setOtpCode('');
-    setLocalError(null);
-    setPreservedNotice(null);
-    resetOtpFlow();
   };
 
   if (isSignedIn) {
-    const maskedPhone = privateUser?.phoneNumber
-      ? maskPhoneNumber(privateUser.phoneNumber)
-      : '';
+    const shownEmail = privateUser?.email ? maskEmail(privateUser.email) : '';
     return (
       <div className="max-w-md mx-auto px-4 sm:px-6 py-14">
         <div className="rounded-xl bg-[#0E1411] border border-white/[0.08] p-8 text-center">
@@ -176,18 +134,51 @@ export function LoginPage() {
             {profile?.displayName ?? privateUser?.displayName ?? 'Player'}
             {profile?.username ? ` (@${profile.username})` : ''}
           </p>
-          {maskedPhone && (
+          {shownEmail && (
             <p className="text-xs font-mono text-[#6E7B73] mb-4">
-              {maskedPhone} &middot; Private
-            </p>
-          )}
-          {preservedNotice && (
-            <p role="status" className="text-xs text-[#86EFAC] bg-[#22C55E]/10 border border-[#22C55E]/25 rounded-lg px-3.5 py-2.5 mb-5 text-left">
-              {preservedNotice}
+              {shownEmail} &middot; {emailVerified ? 'Verified' : 'Unverified'}
             </p>
           )}
 
-          <div className="space-y-3 mt-6">
+          {!emailVerified && (
+            <div className="rounded-lg bg-[#141C18] border border-white/[0.1] p-4 mb-5 text-left space-y-2.5">
+              <p className="text-xs text-[#C4CFC8] leading-relaxed">
+                Verify your email address to protect your account and enable administrator access if assigned.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => void resendEmailVerification()}
+                  className="px-3 py-1.5 rounded-md bg-[#22C55E]/15 border border-[#22C55E]/30 text-xs font-semibold text-[#22C55E] hover:bg-[#22C55E]/25 disabled:opacity-50"
+                >
+                  Send Verification Email
+                </button>
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => void refreshVerificationStatus()}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-white/[0.05] border border-white/[0.1] text-xs font-medium text-[#F1F5F2] hover:bg-white/[0.1] disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                  Refresh Status
+                </button>
+              </div>
+            </div>
+          )}
+
+          {authNotice && (
+            <p role="status" className="text-xs text-[#86EFAC] bg-[#22C55E]/10 border border-[#22C55E]/25 rounded-lg px-3.5 py-2.5 mb-4 text-left">
+              {authNotice}
+            </p>
+          )}
+          {authError && (
+            <p role="alert" className="text-xs text-[#FCA5A5] bg-red-500/10 border border-red-500/25 rounded-lg px-3.5 py-2.5 mb-4 text-left">
+              {authError}
+            </p>
+          )}
+
+          <div className="space-y-3 mt-5">
             <button
               type="button"
               onClick={() => navigate('dashboard')}
@@ -226,7 +217,6 @@ export function LoginPage() {
   }
 
   const shownError = localError ?? authError;
-  const activeMode = otpStepActive ? pendingMode : mode;
 
   return (
     <div className="max-w-md mx-auto px-4 sm:px-6 py-12 sm:py-16">
@@ -237,12 +227,12 @@ export function LoginPage() {
             <p className="font-display text-2xl font-bold text-[#F1F5F2] leading-none">
               UG MODS
             </p>
-            <p className="text-xs text-[#9BA8A0] mt-0.5">Phone Verification Sign-In</p>
+            <p className="text-xs text-[#9BA8A0] mt-0.5">Email &amp; Password Sign-In</p>
           </div>
         </div>
 
-        {/* Mode toggle (only shown before OTP step) */}
-        {!otpStepActive && (
+        {/* Mode toggle */}
+        {mode !== 'reset' && (
           <div
             role="tablist"
             aria-label="Account access mode"
@@ -278,221 +268,175 @@ export function LoginPage() {
         )}
 
         <h1 className="font-display text-3xl font-bold text-[#F1F5F2] mb-2">
-          {otpStepActive
-            ? 'Verify SMS Code'
-            : activeMode === 'login'
-              ? 'Sign In with Phone'
-              : 'Create Player Account'}
+          {mode === 'login'
+            ? 'Welcome Back'
+            : mode === 'register'
+              ? 'Create Player Account'
+              : 'Reset Password'}
         </h1>
         <p className="text-sm text-[#9BA8A0] leading-relaxed mb-6">
-          {otpStepActive ? (
-            <>
-              Enter the 6-digit verification code sent via SMS to{' '}
-              <span className="font-mono text-[#F1F5F2]">
-                {pendingPhoneE164 ? maskPhoneNumber(pendingPhoneE164) : 'your phone'}
-              </span>
-              .
-            </>
-          ) : activeMode === 'login' ? (
-            'Verify your phone number with a 6-digit SMS code to restore your scores, level, and badges.'
-          ) : (
-            'Register with your phone number and chosen username. Ugandan (+256) and international numbers are supported.'
-          )}
+          {mode === 'login'
+            ? 'Sign in with your email and password to access your saved points, level, and achievement badges.'
+            : mode === 'register'
+              ? 'Create a free player account to save your scores and compete on Global, Weekly, Monthly, and Category leaderboards.'
+              : 'Enter the email address linked to your account and we will send a password reset link.'}
         </p>
 
-        {/* Step 1: Phone number (+ username on Register) */}
-        {!otpStepActive ? (
-          <form onSubmit={(e) => void handleSendOtp(e)} noValidate className="space-y-4">
-            <div>
-              <label htmlFor="auth-country" className="block text-xs font-medium text-[#F1F5F2] mb-1.5">
-                Country Code
-              </label>
-              <select
-                id="auth-country"
-                value={countryCode}
-                onChange={(e) => setCountryCode(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-lg bg-[#141C18] border border-white/[0.12] text-sm text-[#F1F5F2]"
-              >
-                {COMMON_COUNTRY_CODES.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+        <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-4">
+          <div>
+            <label htmlFor="auth-email" className="block text-xs font-medium text-[#F1F5F2] mb-1.5">
+              Email Address
+            </label>
+            <input
+              id="auth-email"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              placeholder="player@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-lg bg-[#141C18] border border-white/[0.12] text-sm text-[#F1F5F2] placeholder:text-[#6E7B73]"
+            />
+          </div>
 
-            <div>
-              <label htmlFor="auth-phone" className="block text-xs font-medium text-[#F1F5F2] mb-1.5">
-                Phone Number
-              </label>
-              <div className="flex items-stretch">
-                {countryCode !== 'other' && (
-                  <span className="inline-flex items-center px-3 rounded-l-lg bg-[#1B2520] border border-r-0 border-white/[0.12] font-mono text-sm text-[#22C55E] shrink-0">
-                    {countryCode}
-                  </span>
-                )}
+          {mode === 'register' && (
+            <>
+              <div>
+                <label htmlFor="auth-username" className="block text-xs font-medium text-[#F1F5F2] mb-1.5">
+                  Username
+                </label>
                 <input
-                  id="auth-phone"
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  required
-                  placeholder={selectedCountry.placeholder}
-                  value={phoneInput}
-                  onChange={(e) => setPhoneInput(e.target.value)}
-                  className={`w-full px-3.5 py-2.5 bg-[#141C18] border border-white/[0.12] text-sm text-[#F1F5F2] font-mono placeholder:text-[#6E7B73] ${
-                    countryCode !== 'other' ? 'rounded-r-lg' : 'rounded-lg'
-                  }`}
+                  id="auth-username"
+                  type="text"
+                  maxLength={32}
+                  autoComplete="username"
+                  placeholder="cranes_striker"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#141C18] border border-white/[0.12] text-sm text-[#F1F5F2] placeholder:text-[#6E7B73]"
+                />
+                <p className="text-[11px] text-[#6E7B73] mt-1">
+                  Shown on leaderboards. Letters, numbers, underscores, and hyphens only.
+                </p>
+              </div>
+
+              <div>
+                <label htmlFor="auth-display" className="block text-xs font-medium text-[#F1F5F2] mb-1.5">
+                  Display Name <span className="text-[#6E7B73] font-normal">(optional)</span>
+                </label>
+                <input
+                  id="auth-display"
+                  type="text"
+                  maxLength={80}
+                  autoComplete="name"
+                  placeholder="Kato Denis"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#141C18] border border-white/[0.12] text-sm text-[#F1F5F2] placeholder:text-[#6E7B73]"
                 />
               </div>
-              <p className="text-[11px] text-[#6E7B73] mt-1.5">
-                {countryCode === '+256'
-                  ? 'Enter 772 123 456 or 0772 123 456. Include +country code for other countries.'
-                  : 'Enter your mobile number with digits only, or full international format starting with +.'}
-              </p>
-            </div>
+            </>
+          )}
 
-            {mode === 'register' && (
-              <>
-                <div>
-                  <label htmlFor="auth-username" className="block text-xs font-medium text-[#F1F5F2] mb-1.5">
-                    Username
-                  </label>
-                  <input
-                    id="auth-username"
-                    type="text"
-                    required
-                    minLength={2}
-                    maxLength={32}
-                    autoComplete="username"
-                    placeholder="cranes_striker"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#141C18] border border-white/[0.12] text-sm text-[#F1F5F2] placeholder:text-[#6E7B73]"
-                  />
-                  <p className="text-[11px] text-[#6E7B73] mt-1">
-                    Shown on leaderboards. Letters, numbers, underscores, and hyphens only.
-                  </p>
-                </div>
-
-                <div>
-                  <label htmlFor="auth-display" className="block text-xs font-medium text-[#F1F5F2] mb-1.5">
-                    Display Name <span className="text-[#6E7B73] font-normal">(optional)</span>
-                  </label>
-                  <input
-                    id="auth-display"
-                    type="text"
-                    maxLength={80}
-                    autoComplete="name"
-                    placeholder="Kato Denis"
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#141C18] border border-white/[0.12] text-sm text-[#F1F5F2] placeholder:text-[#6E7B73]"
-                  />
-                </div>
-              </>
-            )}
-
-            {/* Firebase reCAPTCHA widget mount point */}
-            <div className="overflow-x-auto empty:hidden">
-              <div id={RECAPTCHA_CONTAINER_ID} className="empty:hidden" />
-            </div>
-
-            {shownError && (
-              <p role="alert" className="text-sm text-[#FCA5A5] bg-red-500/10 border border-red-500/25 rounded-lg px-3.5 py-2.5">
-                {shownError}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={authBusy}
-              className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#051109] font-semibold text-sm transition-colors disabled:opacity-60"
-            >
-              <Smartphone className="w-4 h-4" aria-hidden="true" />
-              {authBusy ? 'Sending SMS code...' : 'Send 6-Digit SMS Code'}
-            </button>
-          </form>
-        ) : (
-          /* Step 2: 6-digit SMS OTP verification */
-          <form onSubmit={(e) => void handleVerifyOtp(e)} noValidate className="space-y-4">
+          {mode !== 'reset' && (
             <div>
-              <label htmlFor="auth-otp" className="block text-xs font-medium text-[#F1F5F2] mb-1.5">
-                6-Digit Verification Code
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor="auth-password" className="block text-xs font-medium text-[#F1F5F2]">
+                  Password
+                </label>
+                {mode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={() => switchMode('reset')}
+                    className="text-xs text-[#22C55E] hover:text-[#4ADE80] font-medium"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <input
+                  id="auth-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  placeholder={mode === 'login' ? 'Enter your password' : 'At least 6 characters'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full px-3.5 py-2.5 pr-11 rounded-lg bg-[#141C18] border border-white/[0.12] text-sm text-[#F1F5F2] placeholder:text-[#6E7B73]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#9BA8A0] hover:text-[#F1F5F2]"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {mode === 'register' && (
+            <div>
+              <label htmlFor="auth-confirm" className="block text-xs font-medium text-[#F1F5F2] mb-1.5">
+                Confirm Password
               </label>
               <input
-                id="auth-otp"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                required
-                maxLength={6}
-                placeholder="123456"
-                value={otpCode}
-                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                className="w-full px-4 py-3 rounded-lg bg-[#141C18] border border-white/[0.12] text-center text-2xl tracking-[0.45em] font-mono text-[#F1F5F2] placeholder:text-[#6E7B73]/50"
+                id="auth-confirm"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                placeholder="Re-enter your password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#141C18] border border-white/[0.12] text-sm text-[#F1F5F2] placeholder:text-[#6E7B73]"
               />
             </div>
+          )}
 
-            {/* Keep reCAPTCHA container mounted for resends */}
-            <div className="overflow-x-auto">
-              <div id={RECAPTCHA_CONTAINER_ID} />
-            </div>
+          {authNotice && !shownError && (
+            <p role="status" className="text-sm text-[#86EFAC] bg-[#22C55E]/10 border border-[#22C55E]/25 rounded-lg px-3.5 py-2.5">
+              {authNotice}
+            </p>
+          )}
 
-            {authNotice && !shownError && (
-              <p role="status" className="text-xs text-[#86EFAC] bg-[#22C55E]/10 border border-[#22C55E]/25 rounded-lg px-3.5 py-2.5">
-                {authNotice}
-              </p>
-            )}
+          {shownError && (
+            <p role="alert" className="text-sm text-[#FCA5A5] bg-red-500/10 border border-red-500/25 rounded-lg px-3.5 py-2.5">
+              {shownError}
+            </p>
+          )}
 
-            {shownError && (
-              <p role="alert" className="text-sm text-[#FCA5A5] bg-red-500/10 border border-red-500/25 rounded-lg px-3.5 py-2.5">
-                {shownError}
-              </p>
-            )}
+          <button
+            type="submit"
+            disabled={authBusy}
+            className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#051109] font-semibold text-sm transition-colors disabled:opacity-60"
+          >
+            <Mail className="w-4 h-4" aria-hidden="true" />
+            {authBusy
+              ? 'Please wait...'
+              : mode === 'login'
+                ? 'Sign In'
+                : mode === 'register'
+                  ? 'Create Account'
+                  : 'Send Reset Link'}
+          </button>
 
+          {mode === 'reset' && (
             <button
-              type="submit"
-              disabled={authBusy || otpCode.length !== 6}
-              className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#051109] font-semibold text-sm transition-colors disabled:opacity-50"
+              type="button"
+              onClick={() => switchMode('login')}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 text-xs text-[#9BA8A0] hover:text-[#F1F5F2]"
             >
-              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-              {authBusy ? 'Verifying code...' : 'Verify Code & Continue'}
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              Back to Sign In
             </button>
-
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 text-xs">
-              <button
-                type="button"
-                onClick={handleChangeNumber}
-                disabled={authBusy}
-                className="inline-flex items-center gap-1.5 text-[#9BA8A0] hover:text-[#F1F5F2] disabled:opacity-50"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                Change phone number
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleResend()}
-                disabled={authBusy || cooldownRemaining > 0 || resendsRemaining <= 0}
-                className="inline-flex items-center gap-1.5 font-medium text-[#22C55E] hover:text-[#4ADE80] disabled:text-[#6E7B73] disabled:cursor-not-allowed"
-              >
-                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                {resendsRemaining <= 0
-                  ? 'Resend limit reached'
-                  : cooldownRemaining > 0
-                    ? `Resend in ${cooldownRemaining}s`
-                    : `Resend code (${resendsRemaining} left)`}
-              </button>
-            </div>
-          </form>
-        )}
+          )}
+        </form>
 
         <div className="mt-6 pt-5 border-t border-white/[0.08] space-y-4">
           <div className="flex items-start gap-2.5 text-xs text-[#9BA8A0] leading-relaxed">
             <ShieldCheck className="w-4 h-4 text-[#22C55E] shrink-0 mt-0.5" aria-hidden="true" />
             <span>
-              One verified phone number maps to one player account. Your number stays strictly private and is never shown on public profiles or leaderboards.
+              Your email address stays strictly private and is never shown on public profiles or leaderboards.
             </span>
           </div>
 

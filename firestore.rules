@@ -17,11 +17,17 @@ service cloud.firestore {
     function isPhoneVerified() {
       return isSignedIn() && isPhoneNumber(request.auth.token.phone_number);
     }
+    function isEmailUser() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3
+        && request.auth.token.email.size() <= 200;
+    }
     function isEmailVerified() {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
     function isVerified() {
-      return isPhoneVerified() || isEmailVerified();
+      return isEmailUser() || isPhoneVerified();
     }
     function isOwner(uid) { return isSignedIn() && request.auth.uid == uid; }
     function isValidId(id) {
@@ -35,7 +41,7 @@ service cloud.firestore {
     }
     function isAdmin() {
       return isBootstrapAdmin() || (
-        isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        isEmailVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
@@ -216,15 +222,15 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(uid);
     }
 
-    // ---- Private Users (PII Isolated — Phone Number Never Exposed Publicly) ----
+    // ---- Private Users (PII Isolated — Email Never Exposed Publicly) ----
     match /users/{uid} {
       allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isPhoneVerified()
+      allow create: if isEmailUser()
         && isValidId(uid)
         && isOwner(uid)
         && isValidUser(incoming(), uid)
-        && incoming().phoneNumber == request.auth.token.phone_number
+        && incoming().email == request.auth.token.email
         && incoming().role == 'player'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;

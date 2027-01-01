@@ -2,37 +2,33 @@
 
 ## Architecture
 - **Frontend**: React 19, TypeScript, Tailwind CSS v4, Vite.
-- **Game Engine**: Pure, platform-independent TypeScript modules under `src/engine/` (`types.ts`, `quizEngine.ts`, `phoneAuth.ts`, `whatsappAdapter.ts`). Zero React or messaging-platform dependencies.
-- **Authentication**: **Firebase Phone Authentication** (6-digit SMS OTP with reCAPTCHA verification). Defaults to Ugandan (`+256`) numbers while supporting international E.164 phone numbers. Google Sign-In has been removed.
-- **Database & Security**: Cloud Firestore with hardened rules in `firestore.rules` (enforcing `phone_number` verification, strict PII isolation of phone numbers on `users/{uid}`, zero PII on `publicProfiles/{uid}` and leaderboards, atomic username reservations on `usernames/{usernameLower}`, and terminal-state locking on `quizAttempts/{attemptId}`).
-- **Supabase SQL Blueprint**: A complete PostgreSQL schema with Row Level Security policies is retained in `docs/supabase_schema.sql` if you later choose to self-host on Supabase.
-- **Future WhatsApp Cloud API Integration**: `src/engine/whatsappAdapter.ts` defines the private 1:1 conversation contract (`handlePrivateMessage`). It is not wired to OTP delivery or any unofficial WhatsApp API.
+- **Game Engine**: Pure, platform-independent TypeScript modules under `src/engine/` (`types.ts`, `quizEngine.ts`, `emailAuth.ts`, `whatsappAdapter.ts`). Zero React or messaging-platform dependencies.
+- **Authentication**: **Firebase Email & Password Authentication** (free tier — no billing required, no Google Sign-In). Includes Sign In, Registration with unique username, Forgot Password reset emails, and optional Email Verification.
+- **Database & Security**: Cloud Firestore with hardened rules in `firestore.rules`:
+  - Private `email` is isolated inside `users/{uid}` and never exposed on `publicProfiles/{uid}` or leaderboards.
+  - Unique username reservations enforced on `usernames/{usernameLower}`.
+  - Quiz attempts locked on creation (`quizAttempts/{attemptId}`) to prevent duplicate scoring.
+  - Administrator access strictly requires a verified email (`email_verified == true`) plus bootstrap admin email or `/admins/{uid}` document.
+- **Supabase SQL Blueprint**: A PostgreSQL schema with Row Level Security policies is retained in `docs/supabase_schema.sql` if you later self-host on Supabase.
+- **Future WhatsApp Cloud API Integration**: `src/engine/whatsappAdapter.ts` defines the private 1:1 conversation contract (`handlePrivateMessage`).
 
-## Required Firebase Console Setup (Phone Authentication)
-1. Open the [Firebase Console](https://console.firebase.google.com/) and select project **`gen-lang-client-0962443866`**.
-2. Go to **Authentication → Sign-in method** and enable **Phone**.
-3. Go to **Authentication → Settings → Authorized domains** and make sure your localhost, preview domain, and production Netlify domain are listed.
-4. *(Recommended for testing without SMS charges)* Under **Authentication → Sign-in method → Phone → Phone numbers for testing**, add test numbers such as `+256772123456` with a fixed 6-digit code like `123456`.
-5. For real SMS delivery in production, ensure your Firebase project has a billing plan (Blaze) enabled and check SMS region policy allowlists (including Uganda `+256`).
+## Firebase Setup (Email/Password — Free Tier)
+1. In [Firebase Console](https://console.firebase.google.com/) for project **`gen-lang-client-0962443866`**, open **Authentication → Sign-in method**.
+2. Confirm **Email/Password** is **Enabled** and **Google** (and **Phone** if not needed) are **Disabled**.
+3. Under **Authentication → Settings → Authorized domains**, make sure your preview domain, `localhost`, and Netlify production domain are listed.
 
 ## Authorizing an Admin Account
-Admin access is strictly enforced by Firestore security rules via `/admins/{uid}`:
-1. Sign in to the app with your admin phone number (6-digit SMS OTP).
-2. Open the **Admin** page to view your Firebase Auth `uid`.
-3. In Firebase Console → **Firestore Database** (database `ai-studio-b0b12114-cc42-4066-9a37-82c99163a03a`), create a document at `/admins/{uid}` with:
-   - `uid` (string): exact Firebase Auth UID
-   - `createdAt` (timestamp): current time
-   - `phoneNumber` (string, optional): E.164 admin phone number
-4. Reload the app — you now have access to Questions, Categories, Players, Statistics, and **Sync Starter Catalog**.
+- Sign in using Email/Password with `arigyewisdom7@gmail.com` (bootstrap admin), click **Send Verification Email**, verify your inbox link, then click **I Have Verified — Check Again** on the **Admin** page.
+- To add another admin later, create a document at `/admins/{uid}` in Firestore (`ai-studio-b0b12114-cc42-4066-9a37-82c99163a03a`) with `uid` (string) and `createdAt` (timestamp) for that user's verified email account.
 
 ## Local Development
 1. Install dependencies:
    ```bash
    npm install
    ```
-2. Run unit tests for the quiz engine and phone auth helpers:
+2. Run unit tests:
    ```bash
-   npx tsx --test src/engine/quizEngine.test.ts src/engine/phoneAuth.test.ts
+   npx tsx --test src/engine/quizEngine.test.ts src/engine/emailAuth.test.ts
    ```
 3. Start the dev server (port 3000):
    ```bash
@@ -44,12 +40,9 @@ Admin access is strictly enforced by Firestore security rules via `/admins/{uid}
    ```
 
 ## Deploying to Netlify
-Because Firebase Phone Auth and Cloud Firestore run securely from the client SDK, the frontend deploys directly as a static site on Netlify:
 1. Push the repository to GitHub/GitLab.
-2. In Netlify:
-   - **Build command**: `npm run build`
-   - **Publish directory**: `dist`
-3. `public/_redirects` already configures SPA fallback (`/* /index.html 200`).
+2. Build command: `npm run build` | Publish directory: `dist`.
+3. `public/_redirects` already provides SPA fallback (`/* /index.html 200`).
 4. Add your Netlify domain to **Firebase Console → Authentication → Settings → Authorized domains**.
 
 ## Important Disclaimer
