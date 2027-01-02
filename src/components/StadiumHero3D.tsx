@@ -25,11 +25,21 @@ import {
 } from '../engine/stadiumBuilder';
 
 interface StadiumHero3DProps {
-  mood: ArenaMood;
-  mode: AnimationMode;
-  burstCounter: number;
+  /** 'hero' frames the matchball prominently beside Home copy; 'ambient' softens it behind inner pages. */
+  variant?: 'hero' | 'ambient';
   className?: string;
 }
+
+const SHOWREEL_SEQUENCE: { mode: AnimationMode; mood: ArenaMood; duration: number }[] = [
+  { mode: 'broadcast', mood: 'emerald', duration: 9.0 },
+  { mode: 'freekick', mood: 'cyan', duration: 8.7 },
+  { mode: 'vortex', mood: 'gold', duration: 8.5 },
+  { mode: 'dropkick', mood: 'emerald', duration: 7.5 },
+  { mode: 'broadcast', mood: 'cyan', duration: 9.0 },
+  { mode: 'freekick', mood: 'gold', duration: 8.7 },
+  { mode: 'vortex', mood: 'cyan', duration: 8.5 },
+  { mode: 'dropkick', mood: 'gold', duration: 7.5 },
+];
 
 // Pre-allocated math helpers at module scope (zero GC inside animation tick)
 const _dummy = new THREE.Object3D();
@@ -67,41 +77,22 @@ interface AmbientMote {
   scale: number;
 }
 
+/**
+ * Autonomous, full-viewport Three.js 3D stadium background playground.
+ * Animation sequences and lighting themes are orchestrated automatically
+ * and cannot be modified by users.
+ */
 export function StadiumHero3D({
-  mood,
-  mode,
-  burstCounter,
+  variant = 'hero',
   className = '',
 }: StadiumHero3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const moodRef = useRef<ArenaMood>(mood);
-  const modeRef = useRef<AnimationMode>(mode);
-  const actionRef = useRef<{
-    triggerBurst: (origin?: THREE.Vector3, power?: number) => void;
-    onModeChange: (nextMode: AnimationMode) => void;
-    onMoodChange: () => void;
-  }>({
-    triggerBurst: () => {},
-    onModeChange: () => {},
-    onMoodChange: () => {},
-  });
+  const variantRef = useRef<'hero' | 'ambient'>(variant);
   const [webglError, setWebglError] = useState(false);
 
   useEffect(() => {
-    moodRef.current = mood;
-    actionRef.current.onMoodChange();
-  }, [mood]);
-
-  useEffect(() => {
-    modeRef.current = mode;
-    actionRef.current.onModeChange(mode);
-  }, [mode]);
-
-  useEffect(() => {
-    if (burstCounter > 0) {
-      actionRef.current.triggerBurst(undefined, 1.25);
-    }
-  }, [burstCounter]);
+    variantRef.current = variant;
+  }, [variant]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -154,12 +145,16 @@ export function StadiumHero3D({
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
-    renderer.domElement.style.cursor = 'pointer';
+    renderer.domElement.style.pointerEvents = 'none';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const initialMood = ARENA_MOODS[moodRef.current];
-    scene.fog = new THREE.FogExp2(initialMood.fogHex, 0.042);
+    let chapterIdx = 0;
+    let chapterTimer = 0;
+    let activeMode: AnimationMode = SHOWREEL_SEQUENCE[0].mode;
+    let activeMoodKey: ArenaMood = SHOWREEL_SEQUENCE[0].mood;
+    const initialMood = ARENA_MOODS[activeMoodKey];
+    scene.fog = new THREE.FogExp2(initialMood.fogHex, 0.04);
 
     // Studio reflection environment for brushed gold/cyan metallic gleam
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -168,16 +163,17 @@ export function StadiumHero3D({
     pmrem.dispose();
 
     const camera = new THREE.PerspectiveCamera(42, initW / initH, 0.1, 80);
-    camera.position.set(1.6, 1.8, 7.6);
+    camera.position.set(1.6, 1.8, 7.8);
 
-    // Framing anchor: shifts hero 3D focal point rightward on wide desktop screens
-    // so hero copy on the left stays spacious and 100% readable
+    // Framing anchor: shifts hero 3D focal point rightward on wide desktop Hero screens,
+    // and smoothly centers it in ambient background mode across inner pages
     const stageGroup = new THREE.Group();
-    const applyStageOffset = (w: number) => {
-      stageGroup.position.x = w >= 1024 ? 2.15 : 0;
-      stageGroup.position.y = w >= 1024 ? -0.05 : -0.15;
-    };
-    applyStageOffset(initW);
+    const getTargetStageOffsetX = (w: number) =>
+      variantRef.current === 'hero' && w >= 1024 ? 2.15 : 0;
+    const getTargetStageOffsetY = (w: number) =>
+      variantRef.current === 'hero' ? (w >= 1024 ? 0.32 : 0.15) : -0.1;
+    stageGroup.position.x = getTargetStageOffsetX(initW);
+    stageGroup.position.y = getTargetStageOffsetY(initW);
     scene.add(stageGroup);
 
     // Optional real-GPU Bloom Post-Processing Pipeline (skipped on software WebGL)
@@ -510,9 +506,7 @@ export function StadiumHero3D({
       renderer.compile(scene, camera);
     }
 
-    // ---- Interactive Choreography State ----
-    let pointerX = 0;
-    let pointerY = 0;
+    // ---- Autonomous Showreel Director State (Locked — no user controls) ----
     let elapsed = 0;
     let spinImpulse = 0;
     let shockProgress = 1;
@@ -524,10 +518,10 @@ export function StadiumHero3D({
       const ox = origin ? origin.x : ballRig.position.x;
       const oy = origin ? origin.y : ballRig.position.y;
       const oz = origin ? origin.z : ballRig.position.z;
-      const activeMood = ARENA_MOODS[moodRef.current];
+      const currentMoodObj = ARENA_MOODS[activeMoodKey];
       const paletteHex = [
-        activeMood.ringBHex,
-        activeMood.ringAHex,
+        currentMoodObj.ringBHex,
+        currentMoodObj.ringAHex,
         0x38bdf8,
         0xffffff,
       ];
@@ -558,15 +552,15 @@ export function StadiumHero3D({
       spinImpulse = Math.min(spinImpulse + 8.5, 16);
     };
 
-    const onModeChange = (nextMode: AnimationMode) => {
+    const applyModeTransition = (nextMode: AnimationMode) => {
       shockProgress = 0;
       if (nextMode === 'dropkick') {
-        broadcastAction.fadeOut(0.25);
-        dropKickAction.reset().fadeIn(0.25).play();
+        broadcastAction.fadeOut(0.35);
+        dropKickAction.reset().fadeIn(0.35).play();
         lastDropBounceIdx = -1;
       } else {
-        dropKickAction.fadeOut(0.25);
-        broadcastAction.reset().fadeIn(0.25).play();
+        dropKickAction.fadeOut(0.35);
+        broadcastAction.reset().fadeIn(0.35).play();
       }
       if (nextMode === 'freekick') {
         freeKickTimer = 0;
@@ -577,46 +571,21 @@ export function StadiumHero3D({
       }
     };
 
-    actionRef.current = {
-      triggerBurst,
-      onModeChange,
-      onMoodChange: () => {
-        shockProgress = 0;
-      },
-    };
-
-    // Fire an initial subtle welcome spark shockwave
+    // Fire an initial welcome spark shockwave
     shockProgress = 0;
 
-    // Input listeners
-    const onPointerMove = (e: PointerEvent) => {
-      const rect = renderer.domElement.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
-      pointerX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      pointerY = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-    };
-    const onPointerDown = () => {
-      triggerBurst(undefined, 1.15);
-    };
-    const onPointerLeave = () => {
-      pointerX = 0;
-      pointerY = 0;
-    };
     const onContextLost = (e: Event) => {
       e.preventDefault();
     };
-
-    renderer.domElement.addEventListener('pointermove', onPointerMove);
-    renderer.domElement.addEventListener('pointerdown', onPointerDown);
-    renderer.domElement.addEventListener('pointerleave', onPointerLeave);
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
+    let viewportW = initW;
     const onResize = () => {
       const w = Math.max(container.clientWidth, 240);
       const h = Math.max(container.clientHeight, 240);
+      viewportW = w;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      applyStageOffset(w);
       renderer.setSize(w, h);
       if (composer) composer.setSize(w, h);
       if (bloomPass) bloomPass.resolution.set(w, h);
@@ -655,8 +624,20 @@ export function StadiumHero3D({
 
     const updateFrame = (dt: number) => {
       elapsed += dt;
-      const activeMode = modeRef.current;
-      const activeMood = ARENA_MOODS[moodRef.current];
+
+      // Advance locked autonomous Showreel Director
+      chapterTimer += dt;
+      const currentChapter = SHOWREEL_SEQUENCE[chapterIdx];
+      if (chapterTimer >= currentChapter.duration) {
+        chapterTimer = 0;
+        chapterIdx = (chapterIdx + 1) % SHOWREEL_SEQUENCE.length;
+        const nextChapter = SHOWREEL_SEQUENCE[chapterIdx];
+        activeMode = nextChapter.mode;
+        activeMoodKey = nextChapter.mood;
+        applyModeTransition(activeMode);
+        triggerBurst(undefined, 0.95);
+      }
+      const activeMood = ARENA_MOODS[activeMoodKey];
 
       // Smoothly cross-fade all colors toward active lighting theme
       _colorA.setHex(activeMood.ringAHex);
@@ -880,17 +861,38 @@ export function StadiumHero3D({
         burstMesh.instanceMatrix.needsUpdate = true;
       }
 
-      // Broadcast cinematic camera rail glide + smooth pointer parallax
-      const railX = Math.sin(elapsed * 0.35) * (isVortex ? 1.45 : 0.75);
-      const railY = Math.cos(elapsed * 0.28) * 0.35;
-      const targetCamX = railX + pointerX * 1.45;
-      const targetCamY = 1.68 + railY - pointerY * 0.55;
-      const targetCamZ = activeMode === 'freekick' ? 8.3 : isVortex ? 6.8 : 7.6;
+      // Smoothly reposition stage between Hero (offset right) and Ambient inner pages (centered)
+      stageGroup.position.x = THREE.MathUtils.damp(
+        stageGroup.position.x,
+        getTargetStageOffsetX(viewportW),
+        2.8,
+        dt
+      );
+      stageGroup.position.y = THREE.MathUtils.damp(
+        stageGroup.position.y,
+        getTargetStageOffsetY(viewportW),
+        2.8,
+        dt
+      );
 
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, targetCamX, 3.0, dt);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, targetCamY, 3.0, dt);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, targetCamZ, 2.5, dt);
-      camera.lookAt(stageGroup.position.x * 0.52, 0.12, 0);
+      // Autonomous cinematic camera rail choreography (locked, non-interactive)
+      const isAmbient = variantRef.current === 'ambient';
+      const railX = Math.sin(elapsed * 0.29) * (isVortex ? 1.5 : 0.95);
+      const railY = Math.cos(elapsed * 0.22) * 0.36;
+      const targetCamX = railX;
+      const targetCamY = 1.68 + railY;
+      const targetCamZ = isAmbient
+        ? 9.4
+        : activeMode === 'freekick'
+          ? 8.5
+          : isVortex
+            ? 7.0
+            : 7.8;
+
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, targetCamX, 2.2, dt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, targetCamY, 2.2, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, targetCamZ, 2.2, dt);
+      camera.lookAt(stageGroup.position.x * 0.5, stageGroup.position.y + 0.08, 0);
     };
 
     const renderFrame = () => {
@@ -924,9 +926,6 @@ export function StadiumHero3D({
       cancelAnimationFrame(frameId);
       window.clearTimeout(frameId);
       resizeObserver.disconnect();
-      renderer.domElement.removeEventListener('pointermove', onPointerMove);
-      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
-      renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
 
       mixer.stopAllAction();
@@ -991,9 +990,8 @@ export function StadiumHero3D({
   return (
     <div
       ref={mountRef}
-      className={`relative select-none touch-none ${className}`}
-      role="img"
-      aria-label="Interactive full-bleed 3D Three.js football stadium showcase. Move pointer to orbit and click to fire a goal burst."
+      aria-hidden="true"
+      className={`relative select-none pointer-events-none ${className}`}
     />
   );
 }

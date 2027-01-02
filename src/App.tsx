@@ -1,6 +1,7 @@
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
+import { StadiumHero3D } from './components/StadiumHero3D';
 import { AppProvider, useApp } from './context/AppContext';
 import { AboutPage } from './pages/AboutPage';
 import { AdminPage } from './pages/AdminPage';
@@ -14,6 +15,7 @@ import { ProfilePage } from './pages/ProfilePage';
 
 function AppShell() {
   const { route } = useApp();
+  const isHome = route === 'home';
 
   const renderPage = () => {
     switch (route) {
@@ -41,10 +43,30 @@ function AppShell() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#060A0F] text-[#F1F5F9]">
-      <Header />
-      <main className="flex-1">{renderPage()}</main>
-      <Footer />
+    <div className="relative min-h-screen flex flex-col bg-[#060A0F] text-[#F1F5F9]">
+      {/* Persistent locked 3D background playground (zero user animation settings) */}
+      <div
+        aria-hidden="true"
+        className={`fixed inset-0 z-0 pointer-events-none transition-opacity duration-700 ${
+          isHome ? 'opacity-100' : 'opacity-40'
+        }`}
+      >
+        <StadiumHero3D variant={isHome ? 'hero' : 'ambient'} className="w-full h-full" />
+      </div>
+
+      {/* Subtle readability scrim behind inner pages */}
+      {!isHome && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-[1] pointer-events-none bg-gradient-to-b from-[#060A0F]/68 via-[#060A0F]/60 to-[#060A0F]/82"
+        />
+      )}
+
+      <div className="relative z-10 min-h-screen flex flex-col">
+        <Header />
+        <main className="flex-1">{renderPage()}</main>
+        <Footer />
+      </div>
     </div>
   );
 }

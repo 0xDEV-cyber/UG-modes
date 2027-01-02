@@ -1,72 +1,39 @@
-import { useState } from 'react';
-import { ArrowRight, ChevronDown, ChevronUp, Sparkles, Trophy } from 'lucide-react';
+import { ArrowRight, Trophy } from 'lucide-react';
 import { MediaFrame } from '../components/MediaFrame';
-import { StadiumHero3D } from '../components/StadiumHero3D';
 import { useApp } from '../context/AppContext';
-import {
-  ANIMATION_MODES,
-  ARENA_MOODS,
-  getCategoryTheme,
-  type AnimationMode,
-  type ArenaMood,
-} from '../engine/categoryThemes';
+import { getCategoryTheme } from '../engine/categoryThemes';
 import { rankLeaderboard } from '../engine/quizEngine';
 
 const AFCON_IMG = '/src/assets/images/cat_afcon_1798807589166.jpg';
 const EUROPE_IMG = '/src/assets/images/cat_europe_nights_1798807587875.jpg';
 
-const MOOD_KEYS: ArenaMood[] = ['emerald', 'cyan', 'gold'];
-
 export function HomePage() {
   const { navigate, categories, questions, leaderboardProfiles, firebaseUser } = useApp();
-  const [arenaMood, setArenaMood] = useState<ArenaMood>('emerald');
-  const [animMode, setAnimMode] = useState<AnimationMode>('broadcast');
-  const [burstCounter, setBurstCounter] = useState(0);
-  const [dockOpen, setDockOpen] = useState(true);
 
   const activeCategories = categories.filter((c) => c.isActive);
   const activeQuestions = questions.filter((q) => q.isActive);
   const topFive = rankLeaderboard(leaderboardProfiles, 'global').slice(0, 5);
-  const currentMood = ARENA_MOODS[arenaMood];
 
   const countForCategory = (id: string) =>
     activeQuestions.filter((q) => q.categoryId === id).length;
 
   return (
-    <div className="bg-[#060A0F]">
-      {/* Full-Bleed Interactive 3D Three.js Broadcast Stadium Hero */}
-      <section className="relative overflow-hidden border-b border-[#E2F0FF]/[0.09] bg-[#060A0F] min-h-[600px] lg:min-h-[640px] flex flex-col justify-between">
-        {/* Edge-to-edge live WebGL canvas behind hero content */}
-        <div className="absolute inset-0 z-0">
-          <StadiumHero3D
-            mood={arenaMood}
-            mode={animMode}
-            burstCounter={burstCounter}
-            className="w-full h-full"
-          />
-        </div>
-
+    <div className="bg-transparent">
+      {/* Unobstructed Hero Opening over the Locked Full-Bleed 3D Playground */}
+      <section className="relative overflow-hidden border-b border-[#E2F0FF]/[0.09] min-h-[540px] lg:min-h-[620px] flex flex-col justify-center">
         {/* Directional scrim keeps copy crystal-clear over full-bleed 3D on both mobile and desktop */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-[1] bg-[#060A0F]/62 lg:bg-transparent lg:bg-gradient-to-r lg:from-[#060A0F]/92 lg:via-[#060A0F]/42 lg:to-transparent"
+          className="pointer-events-none absolute inset-0 z-0 bg-[#060A0F]/62 lg:bg-transparent lg:bg-gradient-to-r lg:from-[#060A0F]/92 lg:via-[#060A0F]/45 lg:to-transparent"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-28 z-[1] bg-gradient-to-t from-[#060A0F] to-transparent"
-        />
-        {/* Subtle mood-tinted upper glow */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-32 left-[-10%] w-[42rem] h-[42rem] z-[1] rounded-full opacity-18"
-          style={{
-            background: `radial-gradient(circle, ${currentMood.primaryHex}, transparent 68%)`,
-          }}
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-28 z-0 bg-gradient-to-t from-[#060A0F]/90 to-transparent"
         />
 
-        {/* Hero Copy & CTAs (left-anchored, unobstructed 3D stadium on right & background) */}
-        <div className="relative z-10 pointer-events-none max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-6 lg:pt-16">
-          <div className="max-w-xl anim-enter pointer-events-auto">
+        {/* Hero Copy & CTAs */}
+        <div className="relative z-10 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-20">
+          <div className="max-w-xl anim-enter">
             <p className="font-accent text-xs font-bold tracking-[0.22em] uppercase text-[#38BDF8] mb-3.5">
               UG MODS Football Quiz
             </p>
@@ -102,107 +69,10 @@ export function HomePage() {
             </div>
           </div>
         </div>
-
-        {/* Collapsible Unified Bottom 3D Control Dock (no backdrop-blur over WebGL) */}
-        <div className="relative z-10 w-full flex flex-col items-center px-3 pb-4 mt-auto">
-          <button
-            type="button"
-            onClick={() => setDockOpen((v) => !v)}
-            className="font-accent inline-flex items-center gap-1 px-3 py-1 rounded-t-lg bg-[#0B111A]/95 border border-b-0 border-[#E2F0FF]/[0.12] text-[11px] font-semibold text-[#9FB0C4] hover:text-[#F1F5F9] transition-colors"
-            aria-expanded={dockOpen}
-          >
-            {dockOpen ? (
-              <>
-                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                Hide Arena Controls
-              </>
-            ) : (
-              <>
-                <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                Arena Controls
-              </>
-            )}
-          </button>
-
-          {dockOpen && (
-            <div
-              role="region"
-              aria-label="3D Stadium Animation Controls"
-              className="w-full max-w-[920px] rounded-xl bg-[#090F17]/95 border border-[#E2F0FF]/[0.12] px-3 py-2.5 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2.5 shadow-2xl"
-            >
-              {/* Animation Sequence Templates */}
-              <div
-                role="group"
-                aria-label="3D Animation Mode"
-                className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1"
-              >
-                {ANIMATION_MODES.map((m) => {
-                  const active = animMode === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setAnimMode(m.id)}
-                      title={m.description}
-                      className={`font-accent px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
-                        active
-                          ? 'bg-gradient-to-r from-[#10B981] to-[#06B6D4] text-[#04120C]'
-                          : 'text-[#B6C5D6] hover:bg-[#132030] hover:text-[#F1F5F9]'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Lighting Swatches + Kick Burst Action */}
-              <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2">
-                <div
-                  role="group"
-                  aria-label="Stadium lighting theme"
-                  className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#0E1724] border border-[#E2F0FF]/[0.08]"
-                >
-                  {MOOD_KEYS.map((key) => {
-                    const m = ARENA_MOODS[key];
-                    const active = arenaMood === key;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setArenaMood(key)}
-                        className={`font-accent inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                          active
-                            ? 'bg-[#1B2A3E] text-[#F1F5F9]'
-                            : 'text-[#9FB0C4] hover:text-[#F1F5F9]'
-                        }`}
-                      >
-                        <span
-                          className={`w-2 h-2 rounded-full ${m.swatchClass}`}
-                          aria-hidden="true"
-                        />
-                        {m.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setBurstCounter((c) => c + 1)}
-                  className="font-accent inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FACC15] hover:bg-[#FDE047] text-[#111005] text-xs font-bold transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                  Kick Burst
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
       </section>
 
-      {/* Full-width Orbitron Stat Strip directly beneath the 3D Stage */}
-      <section className="border-b border-[#E2F0FF]/[0.08] bg-[#060A0F]">
+      {/* Full-width Orbitron Stat Strip with subtle dark backing */}
+      <section className="border-b border-[#E2F0FF]/[0.08] bg-[#060A0F]/86">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 grid grid-cols-2 lg:grid-cols-4 gap-8 anim-enter-delay-2">
           <div>
             <p className="font-orbitron tabular-nums text-2xl sm:text-3xl font-bold text-[#34D399]">
@@ -232,6 +102,7 @@ export function HomePage() {
       </section>
 
       {/* Featured Competitions (Color-coded per competition) */}
+      <div className="bg-[#060A0F]/82">
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-20">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
           <div>
@@ -446,6 +317,7 @@ export function HomePage() {
           </div>
         )}
       </section>
+      </div>
     </div>
   );
 }
